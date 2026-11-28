@@ -66,7 +66,7 @@ Cloudflare 的 Git 构建项目应使用 **Workers Builds**，部署命令填写
 
 ### 条目缓存与 Sitemap
 
-匿名且无查询参数的条目 HTML 在同一 Cloudflare 数据中心缓存 5 分钟，确认不存在的页面缓存 60 秒。登录 Cookie、鉴权头、RSC 和有查询参数的请求直接渲染。修改缓存格式或规则时递增缓存键中的 `html-v1`。
+匿名且无查询参数的条目 HTML 在同一 Cloudflare 数据中心缓存 5 分钟，确认不存在的页面缓存 60 秒。登录 Cookie、鉴权头、RSC 和有查询参数的请求直接渲染。变更详情页 HTML 或缓存规则时，递增缓存键里的版本号，避免新版继续命中旧页面。
 
 写入及账户相关限流计数已迁至 `RATE_LIMITS` Durable Object。回滚代码时保留 Wrangler 已执行的 `rate-limits-v1` 迁移及对应类导出，再部署回滚版本。
 

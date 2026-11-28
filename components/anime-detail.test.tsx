@@ -49,16 +49,21 @@ describe('anime detail collection placement', () => {
     await act(async () => root.render(<AnimeDetail {...props} initialTab="overview" />))
 
     const hero = container.querySelector('.bm-detail-hero')!
+    expect(hero.getAttribute('data-layout')).toBe('overview')
     const editor = container.querySelector('.test-collection-editor')!
     expect(hero.contains(editor)).toBe(true)
     expect(container.querySelectorAll('.test-collection-editor')).toHaveLength(1)
   })
 
-  it('omits the collection editor outside overview sections', async () => {
+  it('switches directly between the banner and overview on tab navigation', async () => {
     await act(async () => root.render(<AnimeDetail {...props} initialTab="episodes" />))
 
     expect(container.querySelector('.test-collection-editor')).toBeNull()
+    expect(container.querySelector('.bm-detail-hero')?.getAttribute('data-layout')).toBe('banner')
     expect(container.textContent).toContain('Episodes fixture')
+    await act(async () => root.render(<AnimeDetail {...props} initialTab="overview" />))
+    expect(container.querySelector('.bm-detail-hero')?.getAttribute('data-layout')).toBe('overview')
+    expect(container.querySelector('.test-collection-editor')).not.toBeNull()
   })
 })
 

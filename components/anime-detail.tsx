@@ -1040,10 +1040,8 @@ export function AnimeDetail({
   episodesFailed = false,
   failedSections = [],
   infobox,
-  initialTab = 'overview'
+  initialTab: activeTab = 'overview'
 }: Props) {
-  // 板块切换已经移到 Dock，Dock 通过 URL ?tab= 导航，服务端把解析结果从 initialTab 传进来。
-  const [activeTab, setActiveTab] = useState<TabKey>(initialTab)
   useEffect(() => {
     try {
       sessionStorage.removeItem(animeDetailRetryKey(subject.id))
@@ -1051,7 +1049,6 @@ export function AnimeDetail({
       // Ignore disabled session storage; the detail page itself has loaded successfully.
     }
   }, [subject.id])
-  useEffect(() => setActiveTab(initialTab), [initialTab])
   // 详情页封面按尺寸从大到小依次回退，全部失败后才显示占位，
   // 避免大图单点失败时列表能看、详情页却只剩“封面暂时无法加载”。
   const posterCandidates = useMemo(() => imageUrls(subject.images), [subject.images])
@@ -1081,55 +1078,51 @@ export function AnimeDetail({
 
   return (
     <div>
-      <section className="bm-detail-hero -mx-4 md:-mx-8 -mt-6">
-        <div className="bm-detail-hero-content max-w-5xl mx-auto px-4 md:px-8 py-5 md:py-6">
-          <div className="bm-detail-hero-grid">
-            <div className="bm-detail-left">
-              <div className="bm-detail-poster">
-                {image ? (
-                  <BangumiImage
-                    key={image}
-                    src={image}
-                    alt={title}
-                    onError={() => setPosterIndex(index => index + 1)}
-                    loading="eager"
-                    decoding="async"
-                    className="w-full rounded-2xl shadow-2xl ring-1 ring-white/10"
-                  />
-                ) : (
-                  <div className="w-full aspect-[2/3] rounded-2xl bg-base-300 flex items-center justify-center">
-                    {posterCandidates.length ? '封面暂时无法加载' : '暂无封面'}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="bm-detail-info-card flex-1 min-w-0 text-center md:text-left">
-              <h1 className="text-2xl sm:text-3xl font-bold mb-1 text-base-content break-words line-clamp-2">
-                {title}
-              </h1>
-              {subject.name && subject.name_cn && subject.name_cn !== subject.name ? (
-                <p className="text-sm text-base-content/50 mb-3">{subject.name}</p>
+      <section
+        className="bm-detail-hero -mx-4 md:-mx-8"
+        data-layout={activeTab === 'overview' ? 'overview' : 'banner'}
+      >
+        <div className="bm-detail-hero-content max-w-5xl mx-auto px-4 md:px-8">
+          <div className="bm-detail-poster">
+            {image ? (
+              <BangumiImage
+                key={image}
+                src={image}
+                alt={title}
+                onError={() => setPosterIndex(index => index + 1)}
+                loading="eager"
+                decoding="async"
+              />
+            ) : (
+              <span>{posterCandidates.length ? '封面暂时无法加载' : '暂无封面'}</span>
+            )}
+          </div>
+          <div className="bm-detail-info-card">
+            <h1 className="text-2xl sm:text-3xl font-bold mb-1 text-base-content break-words line-clamp-2">
+              {title}
+            </h1>
+            {subject.name && subject.name_cn && subject.name_cn !== subject.name ? (
+              <p className="text-sm text-base-content/50 mb-3">{subject.name}</p>
+            ) : null}
+            <div className="bm-detail-badges flex flex-wrap items-center gap-2">
+              {subject.rating?.score ? (
+                <span className="badge badge-lg gap-2 font-bold border-0 bg-amber-500/15 text-amber-400">
+                  <StarRating score={subject.rating.score} size="text-base" />
+                  <span>{Number(subject.rating.score).toFixed(1)}</span>
+                  <span className="bm-detail-votes text-xs font-normal text-base-content/40">
+                    ({subject.rating.total || 0}人)
+                  </span>
+                </span>
               ) : null}
-              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
-                {subject.rating?.score ? (
-                  <span className="badge badge-lg gap-2 font-bold border-0 bg-amber-500/15 text-amber-400">
-                    <StarRating score={subject.rating.score} size="text-base" />
-                    <span>{Number(subject.rating.score).toFixed(1)}</span>
-                    <span className="text-xs font-normal text-base-content/40">
-                      ({subject.rating.total || 0}人)
-                    </span>
-                  </span>
-                ) : null}
-                {subject.rating?.rank ? (
-                  <span className="badge badge-lg font-bold border-0 bg-primary/15 text-primary">
-                    #{subject.rating.rank}
-                  </span>
-                ) : null}
-                <span className="badge badge-lg badge-ghost">{typeLabel}</span>
-                {subject.eps ? (
-                  <span className="badge badge-lg badge-ghost">{subject.eps}话</span>
-                ) : null}
-              </div>
+              {subject.rating?.rank ? (
+                <span className="badge badge-lg font-bold border-0 bg-primary/15 text-primary">
+                  #{subject.rating.rank}
+                </span>
+              ) : null}
+              <span className="badge badge-lg badge-ghost">{typeLabel}</span>
+              {subject.eps ? (
+                <span className="badge badge-lg badge-ghost">{subject.eps}话</span>
+              ) : null}
             </div>
           </div>
           {activeTab === 'overview' ? (
