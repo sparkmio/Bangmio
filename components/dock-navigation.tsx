@@ -370,6 +370,23 @@ function BackIcon({ className }: { className?: string }) {
   )
 }
 
+function navigateDetailTab(
+  event: { preventDefault: () => void },
+  detailId: string,
+  tab: DetailTabKey
+) {
+  const url = new URL(window.location.href)
+  // The dedicated discussion routes still need a normal Next.js navigation.
+  if (url.pathname.replace(/\/$/, '') !== `/anime/${detailId}`) return
+
+  event.preventDefault()
+  if (detailTabFrom(url.searchParams.get('tab')) === tab) return
+  url.searchParams.set('tab', tab)
+  url.hash = ''
+  window.history.pushState(null, '', url)
+  window.scrollTo({ top: 0, behavior: 'instant' })
+}
+
 function DesktopDetailTabPills({
   detailId,
   activeTab
@@ -386,6 +403,8 @@ function DesktopDetailTabPills({
           <Link
             key={key}
             href={`/anime/${detailId}?tab=${key}`}
+            prefetch={false}
+            onNavigate={event => navigateDetailTab(event, detailId, key)}
             aria-current={isActive ? 'page' : undefined}
             aria-label={label}
             className={`bm-dock-pill bm-dock-icon-button bm-dock-desktop-detail-pill ${isActive ? 'bm-dock-pill-active' : ''}`}
@@ -415,6 +434,8 @@ function MobileDetailTabPills({
           <Link
             key={key}
             href={`/anime/${detailId}?tab=${key}`}
+            prefetch={false}
+            onNavigate={event => navigateDetailTab(event, detailId, key)}
             aria-current={isActive ? 'page' : undefined}
             aria-label={label}
             title={label}
@@ -483,7 +504,7 @@ export function DockNavigation() {
       <aside className="bm-dock-desktop" aria-label="主导航">
         <nav className="bm-dock-scroll">
           {detailId ? (
-            <>
+            <div className="bm-dock-detail">
               <button
                 type="button"
                 onClick={handleBack}
@@ -500,9 +521,9 @@ export function DockNavigation() {
               >
                 <DetailTabPills detailId={detailId} sub={detailSub} variant="desktop" />
               </Suspense>
-            </>
-          ) : (
-            <>
+            </div>
+          ) : null}
+            <div className={detailId ? 'bm-dock-global-on-error' : 'bm-dock-global'}>
               {navItems.map(item => {
                 const Icon = iconComponents[item.icon as keyof typeof iconComponents]
                 const isActive = pathname === item.href
@@ -566,15 +587,14 @@ export function DockNavigation() {
                   <span className="skeleton w-5 h-5 rounded-full" />
                 </span>
               )}
-            </>
-          )}
+            </div>
         </nav>
       </aside>
 
       {/* 移动端 / 竖屏：底部独立椭圆按钮，详情页允许横向滚动。 */}
       <nav className="bm-dock-mobile" aria-label="移动端导航">
         {detailId ? (
-          <div className="bm-dock-mobile-track bm-dock-mobile-track-detail">
+          <div className="bm-dock-mobile-track bm-dock-mobile-track-detail bm-dock-detail">
             <button
               type="button"
               onClick={handleBack}
@@ -592,8 +612,8 @@ export function DockNavigation() {
               <DetailTabPills detailId={detailId} sub={detailSub} variant="mobile" />
             </Suspense>
           </div>
-        ) : (
-          <div className="bm-dock-mobile-track">
+        ) : null}
+          <div className={`bm-dock-mobile-track ${detailId ? 'bm-dock-global-on-error' : ''}`}>
             {mobileNavItems.map(item => {
               const Icon = iconComponents[item.icon as keyof typeof iconComponents]
               const isActive = pathname === item.href
@@ -639,7 +659,6 @@ export function DockNavigation() {
               </span>
             )}
           </div>
-        )}
       </nav>
     </>
   )

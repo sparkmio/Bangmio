@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   ANNOUNCEMENT_DISMISSED_KEY,
   ANNOUNCEMENT_SESSION_KEY,
-  AnnouncementPopup
+  AnnouncementPopup,
+  AnnouncementSettings
 } from './announcement-popup'
 
 let container: HTMLDivElement
@@ -38,6 +39,18 @@ it('opens with readable site-hosted announcement text and no external embed', as
   expect(container.querySelector('iframe')).toBeNull()
   expect(container.querySelector('a')).toBeNull()
   expect(localStorage.getItem(ANNOUNCEMENT_SESSION_KEY)).not.toBeNull()
+})
+
+it('respects the notification switch across page mounts', async () => {
+  await act(async () => root.render(<><AnnouncementSettings /><AnnouncementPopup /></>))
+  expect(container.querySelector('dialog')?.open).toBe(true)
+  await act(async () =>
+    container.querySelector<HTMLInputElement>('[aria-label="网站公告弹窗"]')?.click()
+  )
+  expect(container.querySelector('dialog')).toBeNull()
+  localStorage.removeItem(ANNOUNCEMENT_SESSION_KEY)
+  await act(async () => root.render(<AnnouncementPopup />))
+  expect(container.querySelector('dialog')).toBeNull()
 })
 
 it('does not reopen during the same browsing session after being closed', async () => {

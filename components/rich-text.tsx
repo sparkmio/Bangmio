@@ -1,18 +1,34 @@
 import type { ReactNode } from 'react'
 
-const LINK_RE = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'\u3000]+)/gi
-const TRAILING_PUNCTUATION = /[.,!?;:，。！？；：、）》】』」』]+$/
+const LINK_RE =
+  /\[((?:\\.|[^\]\\])+)\]\(\s*(?:<(https?:\/\/[^\s<>]+)>|(https?:\/\/(?:\([^\s()]*\)|[^\s()<>])+))\s*\)|(https?:\/\/[^\s<>"'。，！？；：、）》】』」〉]+)/gi
+const TRAILING_PUNCTUATION = /[.,!?;:]+$/
+
+function bareDestination(value: string) {
+  let href = value
+  while (href) {
+    if (TRAILING_PUNCTUATION.test(href)) {
+      href = href.replace(TRAILING_PUNCTUATION, '')
+    } else if (
+      href.endsWith(')') &&
+      (href.match(/\)/g)?.length || 0) > (href.match(/\(/g)?.length || 0)
+    ) {
+      href = href.slice(0, -1)
+    } else break
+  }
+  return href
+}
 
 function lineParts(line: string): ReactNode[] {
   const parts: ReactNode[] = []
   let lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = LINK_RE.exec(line))) {
+  for (const match of line.matchAll(LINK_RE)) {
+    const bareUrl = match[4]
+    const href = bareUrl ? bareDestination(bareUrl) : match[2] || match[3]
+    const label = bareUrl ? href : match[1].replace(/\\([\\\]])/g, '$1')
+    const trailing = bareUrl?.slice(href.length)
+    if (!URL.canParse(href)) continue
     if (match.index > lastIndex) parts.push(<span key={`text-${lastIndex}`}>{line.slice(lastIndex, match.index)}</span>)
-    const label = match[1] || match[3]
-    const rawHref = match[2] || match[3]
-    const trailing = rawHref.match(TRAILING_PUNCTUATION)?.[0] || ''
-    const href = trailing ? rawHref.slice(0, -trailing.length) : rawHref
     parts.push(<span key={`link-${match.index}`}><a href={href} target="_blank" rel="noopener noreferrer" className="text-link break-all">{label}</a>{trailing}</span>)
     lastIndex = match.index + match[0].length
   }

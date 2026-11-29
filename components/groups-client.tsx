@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from './auth-provider'
 import { apiFetch } from '@/lib/api'
+import { uniqueById } from '@/lib/unique-by-id'
 
 type Group = {
   id: number | string
@@ -84,7 +85,7 @@ function normalizeGroup(value: unknown): Group | null {
   if (!String(id).trim()) return null
   return {
     ...item,
-    id,
+    id: String(id).trim(),
     name: text(item.name ?? item.title, '未命名小组'),
     avatar: text(item.avatar ?? item.icon),
     description: text(item.description ?? item.desc ?? item.summary)
@@ -115,6 +116,11 @@ function arrayFrom(value: unknown, key?: string) {
       ? (value as Record<string, unknown>)[key]
       : []
   return Array.isArray(source) ? source : []
+}
+
+function groupList(value: unknown, key?: string) {
+  const groups = arrayFrom(value, key).map(normalizeGroup).filter((group): group is Group => !!group)
+  return uniqueById(groups, group => group.id)
 }
 
 function isRetryableReadError(error: unknown) {
@@ -241,7 +247,7 @@ export function GroupsClient({
 }) {
   const { ready, user, request } = useAuth()
   const initialGroupList = useMemo(
-    () => arrayFrom(initialGroups).map(normalizeGroup).filter(Boolean) as Group[],
+    () => groupList(initialGroups),
     [initialGroups]
   )
   const initialTopicList = useMemo(
@@ -304,7 +310,7 @@ export function GroupsClient({
         { authenticate: false }
       )
       // The list response is sufficient for cards; do not fetch every group again.
-      const groups = arrayFrom(payload?.data).map(normalizeGroup).filter(Boolean) as Group[]
+      const groups = groupList(payload?.data)
       if (generation === followedGeneration.current) setFollowedGroups(groups)
     } catch {
       if (generation === followedGeneration.current)
@@ -335,7 +341,7 @@ export function GroupsClient({
       )
       if (generation === searchGeneration.current)
         setSearchResults(
-          arrayFrom(payload?.data, 'results').map(normalizeGroup).filter(Boolean) as Group[]
+          groupList(payload?.data, 'results')
         )
     } catch (error) {
       if (generation !== searchGeneration.current || controller.signal.aborted) return
@@ -355,9 +361,7 @@ export function GroupsClient({
     try {
       const payload = await fetchGroupData('/groups', controller.signal)
       if (generation !== groupsGeneration.current) return
-      const groups = arrayFrom(payload?.data, 'groups')
-        .map(normalizeGroup)
-        .filter(Boolean) as Group[]
+      const groups = groupList(payload?.data, 'groups')
       setAllGroups(groups)
       setAllGroupsError(
         payload?.degraded === true

@@ -15,6 +15,14 @@ describe('image candidates', () => {
     expect(imageUrls({})).toEqual([])
     expect(imageUrl(undefined)).toBe('')
   })
+  it('lets a detail poster prefer the smaller derivative without losing the large fallback', () => {
+    const images = { large: 'l.jpg', medium: 'm.jpg', common: 'c.jpg' }
+    expect(imageUrls(images, ['common', 'large', 'medium', 'grid'])).toEqual([
+      'c.jpg',
+      'l.jpg',
+      'm.jpg'
+    ])
+  })
 })
 describe('API requests', () => {
   it('uses dev port 3001 without configuration', async () => {

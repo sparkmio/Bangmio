@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { AnimeDetail } from '@/components/anime-detail'
-import { displayName } from '@/lib/api'
+import { displayName, imageUrl } from '@/lib/api'
 import { apiFetchServer, safeApiFetchServer } from '@/lib/api-server'
 import { detailTabFrom } from '@/lib/detail-tabs'
 import type { ImageSet, Subject } from '@/lib/types'
@@ -44,9 +44,22 @@ export async function generateMetadata({
   if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) notFound()
   const response = await safeApiFetchServer<Subject>(`/anime/${id}`)
   const subjectTitle = response?.data ? displayName(response.data) : `番剧 ${id}`
+  const description =
+    response?.data?.summary?.replace(/\s+/g, ' ').trim().slice(0, 180) ||
+    '查看番组资料、评分、收藏和讨论。'
+  const cover = imageUrl(response?.data?.images)
   return {
     title: { absolute: `${subjectTitle} · Bangmio` },
-    description: response?.data?.summary || '查看番组资料、评分、收藏和讨论。'
+    description,
+    openGraph: {
+      type: 'website',
+      siteName: 'Bangmio',
+      locale: 'zh_CN',
+      title: subjectTitle,
+      description,
+      url: `/anime/${id}`,
+      images: [{ url: cover || '/icons/icon-512.png', alt: subjectTitle }]
+    }
   }
 }
 

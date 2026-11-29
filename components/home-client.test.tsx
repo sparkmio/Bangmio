@@ -88,6 +88,8 @@ describe('home watching contracts', () => {
     await act(async () => root.render(<HomeClient initialHot={[]} />))
 
     expect(container.querySelector('a[href="/login"]')).toBeNull()
+    expect(container.querySelector('[aria-busy="true"]')?.textContent).toContain('在追')
+    expect(auth.request).not.toHaveBeenCalled()
     expect(container.textContent).not.toContain('还没有在追的内容')
   })
 })

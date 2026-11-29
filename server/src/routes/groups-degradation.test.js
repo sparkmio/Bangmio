@@ -6,6 +6,39 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('uses the member and discussion pagers without mixing page types or counts', async () => {
+  const pager = (page, pages) => `<div class="page_inner"><span class="p_edge">(
+    ${page} / ${pages})</span></div>`
+  const members = ids => '<ul id="memberUserList">' + ids.map(id =>
+    `<li class="user"><strong><a href="/user/${id}">用户</a></strong></li>`).join('') + '</ul>'
+  const topics = ids => '<table class="topic_list">' + ids.map(id =>
+    `<tr class="topic"><td class="subject"><a href="/group/topic/${id}">话题</a></td></tr>`).join('') + '</table>'
+  const upstream = vi.fn(async target => {
+    const url = new URL(target)
+    if (!url.pathname.endsWith('/members')) return new Response(topics([10, 11]))
+    return new Response('<h2>小组长</h2><div>' + members([99]) + '</div>' +
+      '<h2>小组成员</h2><div>' + (url.search ? members([5]) : members([1, 2])) + '</div>' +
+      (url.search ? pager(3, 3) : pager(1, 3)))
+  })
+  vi.stubGlobal('fetch', upstream)
+
+  const response = await app.request('/pager-fixture/stats', {}, {})
+  await expect(response.json()).resolves.toEqual({
+    data: { member_count: 5, topic_count: 2 }, degraded: false
+  })
+  const cached = await app.request('/pager-fixture/stats?kind=members', {}, {})
+  await expect(cached.json()).resolves.toEqual({ data: { member_count: 5 }, degraded: false })
+  expect(upstream).toHaveBeenCalledTimes(3)
+})
+
+it('does not assign a total when an upstream pager repeats the first page', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(`
+    <ul id="memberUserList"><li class="user"><strong><a href="/user/1">用户</a></strong></li></ul>
+    <div class="page_inner"><span class="p_edge">(1 / 8)</span></div>`)))
+  const response = await app.request('/repeated-pager-fixture/stats?kind=members', {}, {})
+  await expect(response.json()).resolves.toEqual({ data: { member_count: null }, degraded: true })
+})
+
 describe('group discovery fallback', () => {
   it('serves the last successful topics as degraded data after upstream failure', async () => {
     vi.useFakeTimers()

@@ -1,11 +1,11 @@
 'use client'
 
-import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AnimeGrid } from '@/components/anime-card'
 import { VueLoadingState } from '@/components/vue-loading-state'
 import type { Subject } from '@/lib/types'
+import { uniqueById } from '@/lib/unique-by-id'
 
 type CalendarDay = { weekday?: { id?: number }; items?: Subject[] }
 const dayLabels = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
@@ -18,7 +18,11 @@ export default function TrendingPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const currentDayItems = useMemo(
-    () => weekData.find(day => Number(day.weekday?.id) === activeDay)?.items || [],
+    () =>
+      uniqueById(
+        weekData.flatMap(day => Number(day.weekday?.id) === activeDay ? day.items || [] : []),
+        subject => subject?.id
+      ),
     [activeDay, weekData]
   )
   const fetchCalendar = async () => {

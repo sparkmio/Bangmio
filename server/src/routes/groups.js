@@ -28,6 +28,8 @@ const lastSuccessDiscoverStore = createCache(30 * 60 * 1000, 2)
 // 降级回退缓存也必须有生命周期和容量上限，避免长驻实例持续积累旧数据。
 const lastSuccessStore = createCache(30 * 60 * 1000, 500)
 const lastSuccessTopicStore = createCache(30 * 60 * 1000, 500)
+const unavailableGroupCounts = createCache(60_000)
+const inFlightGroupCounts = new Map()
 
 async function invalidateGroupPages(paths) {
   const urls = getBaseUrls(false)
@@ -143,6 +145,10 @@ function groupIdFromHref(href) {
   }
 }
 
+function validGroupId(id) {
+  return id && id.length <= 80 && id !== '.' && id !== '..' && !/[\\/?#]/.test(id)
+}
+
 /**
  * 折叠空白并去除首尾空格（等价于原 unescapeHtml 的空白折叠，DOM textContent 已解码实体）。
  * @param {string} str
@@ -189,7 +195,11 @@ function contentText(element, base = HOSTS.main) {
     } catch {
       // Ignore malformed or unsafe links and retain their visible label.
     }
-    if (href && label && !label.includes(href)) anchor.replaceWith('[' + label + '](' + href + ')')
+    if (href && label) {
+      const safeLabel = label.replace(/[\\\]]/g, '\\$&')
+      const destination = /[()]/.test(href) ? '<' + href + '>' : href
+      anchor.replaceWith('[' + safeLabel + '](' + destination + ')')
+    }
   }
   return repairMojibake(String(clone.textContent || ''))
     .replace(/\r\n?/g, '\n')
@@ -328,7 +338,11 @@ function parseGroupListHTML(html, base) {
 
   const { document } = parseHTML(html)
 
-  for (const anchor of document.querySelectorAll('a[href]')) {
+  const groupRows = document.querySelectorAll('li.group, li.single')
+  const anchors = groupRows.length
+    ? [...groupRows].flatMap(row => [...row.querySelectorAll('a[href]')])
+    : document.querySelectorAll('a[href]')
+  for (const anchor of anchors) {
     const id = collapseText(groupIdFromHref(anchor.getAttribute('href')))
     if (!id) continue
 
@@ -345,7 +359,9 @@ function parseGroupListHTML(html, base) {
     // 成员数：在锚点所在容器（通常是 li/行）内查找 "NNN 位成员"；
     // 孤儿节点回退到锚点后的兄弟元素文本
     let member_count = null
-    let containerText = anchor.parentElement?.textContent || ''
+    let containerText =
+      anchor.closest('li.group, li.single, dl.group_port')?.textContent ||
+      anchor.parentElement?.textContent || ''
     if (!containerText) {
       let sib = anchor.nextElementSibling
       while (sib && containerText.length < 200) {
@@ -406,18 +422,19 @@ function parseGroupDetailHTML(html, id, base) {
 
   // 简介：class 含 group_desc / text / intro 的 div，或 class 含 tip 的 p（保持原顺序）
   let description = ''
-  for (const pattern of ['group_desc', 'text', 'intro', 'tip']) {
-    const el = firstByClassSubstring(document, pattern)
-    const text = el ? collapseText(el.textContent) : ''
-    if (text) {
-      description = contentText(el, base)
+  for (const element of [
+    document.querySelector('.grp_box .line_detail .tip, .group_desc, .group_intro'),
+    ...['group_desc', 'intro', 'tip'].map(pattern => firstByClassSubstring(document, pattern))
+  ]) {
+    if (collapseText(element?.textContent)) {
+      description = contentText(element, base)
       break
     }
   }
 
   // 成员数：兼容 Bangumi 新旧页面的文字、class、data 属性和 aria-label。
   // 个人小组页只提供小组链接时，前端会再从小组详情接口补齐这个字段。
-  let member_count = parseMemberCount(document)
+  const member_count = parseMemberCount(document)
 
   // 头像：h1 附近（向上最多 4 层容器内）第一个 img
   let avatar = ''
@@ -504,20 +521,7 @@ function parseGroupDetailHTML(html, id, base) {
     }
   }
 
-  const topicCountCandidates = [
-    ...Array.from(document.querySelectorAll('[data-topic-count], [data-topics-count]')).map(
-      el => el.getAttribute('data-topic-count') || el.getAttribute('data-topics-count') || ''
-    ),
-    ...Array.from(document.querySelectorAll('[class]'))
-      .filter(el => /topic[_-]?count/i.test(el.getAttribute('class') || ''))
-      .map(el => el.textContent || ''),
-    document.body?.textContent || ''
-  ]
-  const topicCountText = topicCountCandidates.find(text => /(?:话题|topics?)/i.test(text)) || ''
-  const topicCountMatch =
-    topicCountText.match(/([0-9][0-9,]*)\s*(?:个?话题|topics?)/i) ||
-    topicCountText.match(/(?:话题|topics?)\s*[:：]?\s*([0-9][0-9,]*)/i)
-  const topic_count = topicCountMatch ? parseNumber(topicCountMatch[1]) : null
+  const topic_count = parseTopicCount(document)
 
   return {
     id,
@@ -531,6 +535,79 @@ function parseGroupDetailHTML(html, id, base) {
   }
 }
 
+function explicitCount(text) {
+  const value = collapseText(text)
+  if (!/^(?:\d+|\d{1,3}(?:[,，]\d{3})+)$/.test(value)) return null
+  const count = Number(value.replace(/[,，]/g, ''))
+  return Number.isSafeInteger(count) ? count : null
+}
+
+function parseTopicCount(document) {
+  for (const element of document.querySelectorAll(
+    '[data-topic-count], [data-topics-count], .topic_count, .topic-count, .topics-count, .topics_count'
+  )) {
+    for (const value of [
+      element.getAttribute('data-topic-count'),
+      element.getAttribute('data-topics-count'),
+      element.textContent
+    ]) {
+      const text = collapseText(value)
+      const count = explicitCount(
+        text.match(/^(?:话题(?:总?数)?|topics?)\s*[:：]?\s*([\d,，]+)$/i)?.[1] ??
+          text.match(/^([\d,，]+)\s*(?:个?话题|topics?)$/i)?.[1] ?? text
+      )
+      if (count !== null) return count
+    }
+  }
+  return null
+}
+
+function parseGroupCountPage(html, kind) {
+  const { document } = parseHTML(html)
+  const memberPage = kind === 'members'
+  const memberHeading = memberPage && [...document.querySelectorAll('h2')].find(heading =>
+    /小组成员|group members/i.test(heading.textContent || '')
+  )
+  const list = memberPage
+    ? memberHeading?.nextElementSibling?.querySelector('[id="memberUserList"]') ??
+      document.querySelector('#memberUserList')
+    : document.querySelector('table.topic_list')
+  if (!list) return null
+  const rows = [...list.querySelectorAll(memberPage ? 'li.user' : 'tr.topic')]
+  const ids = rows.map(row =>
+    row.querySelector(memberPage ? 'strong a[href^="/user/"]' : 'td.subject a[href^="/group/topic/"]')
+      ?.getAttribute('href')
+  )
+  if (ids.some(id => !id) || new Set(ids).size !== ids.length) return null
+  const pager = document.querySelector('.page_inner .p_edge')
+  const match = pager?.textContent.match(/\(\s*(\d+)\s*\/\s*(\d+)\s*\)/)
+  if (pager && !match) return null
+  const [page, pages] = match ? match.slice(1).map(Number) : [1, 1]
+  if (page < 1 || pages < page || !Number.isSafeInteger(pages)) return null
+  return { page, pages, ids }
+}
+
+async function getPaginatedGroupCount(bases, groupPath, kind) {
+  const path = groupPath + '/' + kind
+  const { html, url } = await fetchGroupHTMLCached(bases.map(base => base + path))
+  const first = parseGroupCountPage(html, kind)
+  if (!first || first.page !== 1) return null
+  if (first.pages === 1) return first.ids.length
+  if (!first.ids.length) return null
+  // Keep both samples on the same mirror and reject inconsistent page sizes.
+  const finalUrl = new URL(url)
+  finalUrl.searchParams.set('page', String(first.pages))
+  const lastPage = await fetchGroupHTMLCached([finalUrl.href])
+  const last = parseGroupCountPage(lastPage.html, kind)
+  if (
+    !last || last.page !== first.pages || last.pages !== first.pages ||
+    !last.ids.length || last.ids.length > first.ids.length ||
+    last.ids.some(id => first.ids.includes(id))
+  ) return null
+  const count = (first.pages - 1) * first.ids.length + last.ids.length
+  return Number.isSafeInteger(count) ? count : null
+}
+
 /**
  * 从 Bangumi 小组页面提取成员数。不同镜像/页面版本的标记不完全一致，
  * 不能只依赖“位成员”这一个文案，否则个人小组页会全部退化成 0。
@@ -542,8 +619,8 @@ function parseMemberCount(document) {
   for (const el of document.querySelectorAll(
     '[data-member-count], [data-members], [aria-label*="成员"], [title*="成员"]'
   )) {
-    const directCount = el.getAttribute('data-member-count') || el.getAttribute('data-members')
-    if (directCount && parseNumber(directCount) > 0) return parseNumber(directCount)
+    const directCount = explicitCount(el.getAttribute('data-member-count') ?? el.getAttribute('data-members'))
+    if (directCount !== null) return directCount
     candidates.push(
       el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || ''
     )
@@ -829,6 +906,7 @@ export {
   parseGroupListHTML,
   parseGroupDetailHTML,
   parseGroupDiscoverHTML,
+  parseGroupCountPage,
   parseGroupTopicHTML,
   formhashFrom,
   groupSubmissionAccepted,
@@ -1011,11 +1089,45 @@ app.get('/search', async c => {
   }
 })
 
+// Optional statistics load separately so upstream pagination cannot delay the detail page.
+app.get('/:id/stats', async c => {
+  const id = c.req.param('id')
+  if (!validGroupId(id))
+    return c.json({ data: null, error: '小组 ID 不合法' }, 400)
+  const isChina = (c.env?.CF_IP_COUNTRY || '') === 'CN'
+  const region = isChina ? 'cn' : 'global'
+  const bases = getBaseUrls(isChina)
+  const groupPath = '/group/' + encodeURIComponent(id)
+  const requested = [
+    ['members', 'member_count'],
+    ['forum', 'topic_count']
+  ].filter(([kind]) => !c.req.query('kind') || c.req.query('kind') === kind)
+  const pairs = await Promise.all(requested.map(async ([kind, key]) => {
+    const cacheKey = 'group_count:' + region + ':' + id + ':' + kind
+    const count = cache.get(cacheKey)
+    if (count !== null || unavailableGroupCounts.get(cacheKey)) return [key, count]
+    let pending = inFlightGroupCounts.get(cacheKey)
+    if (!pending) {
+      pending = getPaginatedGroupCount(bases, groupPath, kind)
+        .catch(() => null)
+        .then(value => {
+          if (value === null) unavailableGroupCounts.set(cacheKey, true)
+          else cache.set(cacheKey, value)
+          return value
+        })
+        .finally(() => inFlightGroupCounts.delete(cacheKey))
+      inFlightGroupCounts.set(cacheKey, pending)
+    }
+    return [key, await pending]
+  }))
+  return c.json({ data: Object.fromEntries(pairs), degraded: pairs.some(([, count]) => count === null) })
+})
+
 // GET /groups/:id - 小组详情
 app.get('/:id', async c => {
   try {
     const id = c.req.param('id')
-    if (!id || id.length > 80 || /[\\/?#]/.test(id))
+    if (!validGroupId(id))
       return c.json({ data: null, error: '小组 ID 不合法', code: 400 }, 400)
     const isChina = (c.env?.CF_IP_COUNTRY || '') === 'CN'
     const cacheKey = `groups_detail_${id}_${isChina ? 'cn' : 'global'}`

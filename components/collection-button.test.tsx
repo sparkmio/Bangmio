@@ -32,11 +32,7 @@ describe('collection editor long-series regression', () => {
     expect(container.querySelectorAll('.bm-watch-progress-episodes button')).toHaveLength(100)
     expect(container.textContent).toContain('在读')
     expect(container.querySelector('[aria-label="标记看到第 101 集"]')).toBeTruthy()
-    expect(
-      container
-        .querySelector('.bm-collection-toolbar')
-        ?.contains(container.querySelector('.bm-watch-progress-card'))
-    ).toBe(true)
+    expect(container.querySelector('.bm-collection-editor + .bm-watch-progress-card')).toBeTruthy()
     const select = container.querySelector('[aria-label="进度页"]') as HTMLSelectElement
     await act(async () => {
       select.value = '11'
@@ -114,10 +110,10 @@ it('locks details while the collection status write is pending', async () => {
   await act(async () => resolveWrite({ data: { type: 2 } }))
   expect((container.querySelector('textarea') as HTMLTextAreaElement).disabled).toBe(false)
 })
-it('groups watching progress inside the collection card while retaining the privacy boundary', async () => {
+it('places watching progress beneath the editor while retaining the privacy boundary', async () => {
   await act(async () => root.render(<CollectionEditor animeId={42} totalEpisodes={1200} />))
   const editor = container.querySelector('.bm-collection-editor')!
   const progress = container.querySelector('.bm-watch-progress-card')!
-  expect(editor.contains(progress)).toBe(true)
+  expect(editor.nextElementSibling).toBe(progress)
   expect(progress.getAttribute('data-ai-private')).toBe('true')
 })

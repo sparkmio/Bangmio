@@ -2,6 +2,7 @@
 
 import { BangumiImage } from '@/components/bangumi-image'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { EpisodeList } from './episode-list'
 import { DataUnavailable } from './data-unavailable'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -9,7 +10,7 @@ import { CollectionEditor } from './collection-button'
 import { AnimeGrid } from './anime-card'
 import { RichText } from './rich-text'
 import { apiFetch as requestApi, displayName, imageUrl, imageUrls } from '@/lib/api'
-import type { DetailTabKey } from '@/lib/detail-tabs'
+import { detailTabFrom, type DetailTabKey } from '@/lib/detail-tabs'
 import {
   doubanSearchTitles,
   extractOtherRatingIds,
@@ -141,13 +142,13 @@ function creditImportance(item: Credit, index: number) {
 function Credits({ items, kind }: { items: Credit[]; kind: 'character' | 'person' }) {
   const [expanded, setExpanded] = useState(false)
   if (!items.length) return <Empty>暂无{kind === 'character' ? '角色' : '制作人员'}资料</Empty>
-  const sorted = [...items].sort(
-    (a, b) => creditImportance(a, items.indexOf(a)) - creditImportance(b, items.indexOf(b))
-  )
+  const sorted = items
+    .map((item, index) => ({ item, priority: creditImportance(item, index) }))
+    .sort((a, b) => a.priority - b.priority)
   return (
     <>
       <div className="bm-credit-grid">
-        {sorted.slice(0, expanded ? sorted.length : 32).map((item, index) => {
+        {sorted.slice(0, expanded ? sorted.length : 32).map(({ item }, index) => {
           const name = item.name_cn || item.name || '未命名'
           const image = imageUrl(item.images)
           const identity =
@@ -485,21 +486,15 @@ function OtherRatingsPanel({ subject }: { subject: Subject }) {
                   <div className="min-w-0">
                     <h3 className="font-semibold truncate">{provider.name}</h3>
                     <p className="text-xs text-base-content/50">
-                      {!provider.id
-                        ? loading
-                          ? '正在检索条目…'
+                      {loading
+                        ? provider.id ? '正在获取评分…' : '正在检索条目…'
+                        : provider.rating?.score != null
+                          ? provider.rating.votes == null
+                            ? '平台用户评分'
+                            : `${provider.rating.votes.toLocaleString()} 人评分`
                           : failedSources[provider.key]
-                            ? '暂时无法检索'
-                            : '未找到匹配条目'
-                        : loading
-                          ? '正在获取评分…'
-                          : provider.rating?.score == null
-                            ? failedSources[provider.key]
-                              ? '评分暂时不可用'
-                              : '暂无评分'
-                            : provider.rating.votes == null
-                              ? '平台用户评分'
-                              : `${provider.rating.votes.toLocaleString()} 人评分`}
+                            ? '站内评分不可用，请前往原站'
+                            : provider.id ? '暂无评分' : '未找到匹配条目'}
                     </p>
                   </div>
                 </div>
@@ -1040,8 +1035,17 @@ export function AnimeDetail({
   episodesFailed = false,
   failedSections = [],
   infobox,
-  initialTab: activeTab = 'overview'
+  initialTab = 'overview'
 }: Props) {
+  const searchParams = useSearchParams()
+  const activeTab = searchParams ? detailTabFrom(searchParams.get('tab')) : initialTab
+  const isOverview = activeTab === 'overview'
+  const [collectionSubjectId, setCollectionSubjectId] = useState<number | null>(() =>
+    isOverview ? subject.id : null
+  )
+  useEffect(() => {
+    if (isOverview) setCollectionSubjectId(subject.id)
+  }, [isOverview, subject.id])
   useEffect(() => {
     try {
       sessionStorage.removeItem(animeDetailRetryKey(subject.id))
@@ -1049,9 +1053,12 @@ export function AnimeDetail({
       // Ignore disabled session storage; the detail page itself has loaded successfully.
     }
   }, [subject.id])
-  // 详情页封面按尺寸从大到小依次回退，全部失败后才显示占位，
-  // 避免大图单点失败时列表能看、详情页却只剩“封面暂时无法加载”。
-  const posterCandidates = useMemo(() => imageUrls(subject.images), [subject.images])
+  // The displayed poster is only a few hundred pixels wide. Keep the larger
+  // and smaller variants available if the preferred CDN derivative is missing.
+  const posterCandidates = useMemo(
+    () => imageUrls(subject.images, ['common', 'large', 'medium', 'grid']),
+    [subject.images]
+  )
   const [posterIndex, setPosterIndex] = useState(0)
   useEffect(() => setPosterIndex(0), [subject.id])
   const image = posterCandidates[posterIndex] || ''
@@ -1080,7 +1087,7 @@ export function AnimeDetail({
     <div>
       <section
         className="bm-detail-hero -mx-4 md:-mx-8"
-        data-layout={activeTab === 'overview' ? 'overview' : 'banner'}
+        data-layout={isOverview ? 'overview' : 'banner'}
       >
         <div className="bm-detail-hero-content max-w-5xl mx-auto px-4 md:px-8">
           <div className="bm-detail-poster">
@@ -1091,6 +1098,7 @@ export function AnimeDetail({
                 alt={title}
                 onError={() => setPosterIndex(index => index + 1)}
                 loading="eager"
+                fetchPriority="high"
                 decoding="async"
               />
             ) : (
@@ -1125,8 +1133,8 @@ export function AnimeDetail({
               ) : null}
             </div>
           </div>
-          {activeTab === 'overview' ? (
-            <div className="bm-detail-collection-wrap">
+          {isOverview || collectionSubjectId === subject.id ? (
+            <div className="bm-detail-collection-wrap" hidden={!isOverview}>
               <CollectionEditor
                 animeId={subject.id}
                 subjectType={subject.type}
@@ -1139,7 +1147,11 @@ export function AnimeDetail({
       </section>
 
       {/* 板块栏已经移到 Dock（返回 + 各板块），这里不再重复渲染 */}
-      <div className="max-w-5xl mx-auto px-4 md:px-8 py-6">
+      <div
+        key={activeTab}
+        data-detail-tab={activeTab}
+        className="bm-detail-tab-panel max-w-5xl mx-auto px-4 md:px-8 py-6"
+      >
         {staleData ? (
           <p
             role="status"

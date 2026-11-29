@@ -231,7 +231,12 @@ export function HomeClient({ initialHot }: { initialHot: Subject[] }) {
         </nav>
       </section>
 
-      {ready && isAuthenticated ? (
+      {!ready ? (
+        <section className="mb-10" aria-busy="true">
+          <h2 className="mb-4 text-xl font-semibold text-base-content">在追</h2>
+          <VueLoadingState loading loadingMessage="正在恢复登录状态…" />
+        </section>
+      ) : isAuthenticated ? (
         <section className="mb-10">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-semibold text-base-content">在追</h2>

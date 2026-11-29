@@ -28,14 +28,14 @@ export function SiteShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen" style={{ background: 'var(--bm-bg)' }}>
+    <div className="bm-site-shell min-h-screen" style={{ background: 'var(--bm-bg)' }}>
       {/* Dock 导航 */}
       <DockNavigation />
       <AnnouncementPopup />
 
       {/* 主内容区：与 Dock 的间距在 globals.css 的 .bm-shell-content 里定义
           （编译好的工具类样式表没有 lg: 变体，写在这里才能保证生效） */}
-      <div className="bm-shell-content transition-all duration-300">
+      <div className="bm-shell-content">
         <main className="max-w-[1200px] mx-auto px-4 py-4 md:px-8 md:py-6">{children}</main>
       </div>
     </div>

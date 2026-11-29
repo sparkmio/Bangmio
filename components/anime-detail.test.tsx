@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+const { useSearchParams } = vi.hoisted(() => ({ useSearchParams: vi.fn() }))
+vi.mock('next/navigation', () => ({ useSearchParams }))
+
 vi.mock('next/link', () => ({
   default: ({ children, href, ...props }: any) => (
     <a href={href} {...props}>
@@ -32,6 +35,7 @@ const props = {
 }
 
 beforeEach(() => {
+  useSearchParams.mockReturnValue(null)
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   container = document.createElement('div')
   document.body.append(container)
@@ -64,6 +68,20 @@ describe('anime detail collection placement', () => {
     await act(async () => root.render(<AnimeDetail {...props} initialTab="overview" />))
     expect(container.querySelector('.bm-detail-hero')?.getAttribute('data-layout')).toBe('overview')
     expect(container.querySelector('.test-collection-editor')).not.toBeNull()
+  })
+
+  it('updates from the URL without resetting the already mounted collection editor', async () => {
+    const view = <AnimeDetail {...props} />
+    await act(async () => root.render(view))
+    const editor = container.querySelector('.test-collection-editor')
+    useSearchParams.mockReturnValue(new URLSearchParams('tab=characters'))
+    await act(async () => root.render(<AnimeDetail {...props} />))
+    expect(container.querySelector('[data-detail-tab="characters"]')).not.toBeNull()
+    expect(editor?.closest('[hidden]')).not.toBeNull()
+    useSearchParams.mockReturnValue(new URLSearchParams('tab=overview'))
+    await act(async () => root.render(<AnimeDetail {...props} />))
+    expect(container.querySelector('.test-collection-editor')).toBe(editor)
+    expect(editor?.closest('[hidden]')).toBeNull()
   })
 })
 

@@ -104,11 +104,8 @@ export function TopicThread({
         <h1>{safeText(topic.title, '未命名话题')}</h1>
         <div className="discussion-header-actions">
           {composerTopicId ? (
-            <a className="button primary" href="#reply-composer">
-              回复这条话题
-            </a>
+            <ReplyAction author={authorProfile.name} floor="主楼" primary />
           ) : null}
-          {composerTopicId ? <ReplyAction author={authorProfile.name} floor="主楼" /> : null}
         </div>
         <div className="discussion-context">
           {topic.group_name ? <span>{safeText(topic.group_name)}</span> : null}

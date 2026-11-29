@@ -21,6 +21,22 @@ const nextConfig = {
   ],
   poweredByHeader: false,
   compress: true,
+  async headers() {
+    if (process.env.NODE_ENV !== 'production') return []
+    return [{
+      source: '/:path*',
+      headers: [
+        { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+        { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'X-Content-Type-Options', value: 'nosniff' },
+        { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        {
+          key: 'Content-Security-Policy-Report-Only',
+          value: "base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://static.cloudflareinsights.com"
+        }
+      ]
+    }]
+  },
   async redirects() {
     return [
       { source: '/sitemap_index.xml', destination: '/sitemap.xml', permanent: true },

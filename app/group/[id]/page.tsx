@@ -1,8 +1,29 @@
 import Link from 'next/link'
+import type { Metadata } from 'next'
+import { cache } from 'react'
 import { requiredPageData } from '@/lib/page-data'
 import { SectionHeading } from '@/components/ui'
 import { DiscussionComposer } from '@/components/discussion-composer'
 import { communityProfile } from '@/lib/community'
+import { GroupCounts } from '@/components/group-counts'
+import { RichText } from '@/components/rich-text'
+
+function validGroupId(id: string) {
+  return Boolean(id && id.length <= 80 && !/[\\/?#]/.test(id))
+}
+
+const getGroup = cache((id: string) => requiredPageData<any>(`/groups/${encodeURIComponent(id)}`))
+
+export async function generateMetadata({
+  params
+}: {
+  params: Promise<{ id: string }>
+}): Promise<Metadata> {
+  const { id } = await params
+  if (!validGroupId(id)) return { title: '小组' }
+  const group = await getGroup(id).catch(() => null)
+  return { title: group ? groupTitle(group) : '小组' }
+}
 
 function safeText(value: unknown, fallback = ''): string {
   if (typeof value === 'string' || typeof value === 'number') return String(value)
@@ -45,15 +66,14 @@ function countValue(value: unknown, fallback: number | string = '—') {
 }
 export default async function GroupDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  if (!id || id.length > 80 || /[\\/?#]/.test(id))
+  if (!validGroupId(id))
     return (
       <div className="panel empty-state">
         <h3>小组地址不合法</h3>
         <p>请返回小组列表重新选择。</p>
       </div>
     )
-  const response = await requiredPageData<any>(`/groups/${encodeURIComponent(id)}`)
-  const group = response
+  const group = await getGroup(id)
 
   const topics = Array.isArray(group.topics)
     ? group.topics
@@ -80,17 +100,15 @@ export default async function GroupDetailPage({ params }: { params: Promise<{ id
         <div className="group-detail-copy">
           <div className="eyebrow">Community group</div>
           <h1>{title}</h1>
-          <p>{description}</p>
+          <RichText value={description} />
         </div>
         <div className="group-detail-stats" aria-label="小组数据">
-          <span>
-            <b>{countValue(group.member_count ?? group.members)}</b>
-            <small>成员</small>
-          </span>
-          <span>
-            <b>{countValue(group.topic_count ?? group.topics_count, '—')}</b>
-            <small>话题</small>
-          </span>
+          <GroupCounts
+            id={id}
+            memberCount={countValue(group.member_count ?? group.members, '')}
+            topicCount={countValue(group.topic_count ?? group.topics_count, '')}
+            loadedTopics={topics.length}
+          />
           <span>
             <b>{typeof group.created_at === 'string' ? group.created_at.slice(0, 10) : '公开'}</b>
             <small>{typeof group.created_at === 'string' ? '创建于' : '访问权限'}</small>

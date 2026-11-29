@@ -5,9 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import type { Collection, Subject, User } from '@/lib/types'
 import { avatarUrl, displayName, imageUrl } from '@/lib/api'
+import { uniqueById } from '@/lib/unique-by-id'
 import { CollectionButton, collectionStatusLabel } from './collection-button'
 import { useAuth } from './auth-provider'
 import { AppearanceSettings } from './appearance-provider'
+import { AnnouncementSettings } from './announcement-popup'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, isAuthenticated } = useAuth()
@@ -274,7 +276,10 @@ export function ProfilePage({ username }: { username?: string }) {
         setCollections(asList(collectionResult.data))
         setTimeline(Array.isArray(timelineResult.data) ? timelineResult.data : [])
         setFriends(Array.isArray(friendsResult.data) ? friendsResult.data : [])
-        setGroups(Array.isArray(groupsResult.data) ? groupsResult.data : [])
+        setGroups(uniqueById(
+          Array.isArray(groupsResult.data) ? groupsResult.data : [],
+          group => group?.id ?? group?.group_id ?? group?.slug
+        ))
       })
       .catch(value => {
         if (alive) setError(value instanceof Error ? value.message : '个人页加载失败')
@@ -287,6 +292,10 @@ export function ProfilePage({ username }: { username?: string }) {
     }
   }, [isAuthenticated, name, request, username, user])
   const profileName = profile?.nickname || profile?.username || name || 'Bangmio 用户'
+  useEffect(() => {
+    if (!profile || !name) return
+    document.title = `${profileName} · Bangmio`
+  }, [name, profile, profileName])
   const avatar = avatarUrl(profile || user || undefined)
   const groupedByType = useMemo(
     () =>
@@ -651,7 +660,7 @@ export function WatchingPage() {
 }
 
 export function SettingsPage() {
-  const { account, isBangmioUser, fetchBgmUserProfile, logout, request } = useAuth()
+  const { account, user, isBangmioUser, fetchBgmUserProfile, logout, request } = useAuth()
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [message, setMessage] = useState('')
@@ -680,15 +689,29 @@ export function SettingsPage() {
       <div className="max-w-2xl bm-settings-page">
         <h1 className="text-xl font-bold mb-4">设置</h1>
         <AppearanceSettings />
+        <AnnouncementSettings />
+        <section className="bm-settings-panel mt-4" aria-labelledby="privacy-settings-heading">
+          <h2 id="privacy-settings-heading">隐私</h2>
+          <div className="bm-setting-row">
+            <span>了解 Bangmio 处理哪些资料及如何管理账户授权。</span>
+            <Link className="text-link" href="/privacy">隐私政策</Link>
+          </div>
+        </section>
       </div>
       <RequireAuth>
         <div className="max-w-2xl">
           <div className="card bg-base-100 border border-base-300">
             <div className="card-body p-5">
-              <h2 className="font-bold">{account?.email || '当前账号'}</h2>
+              <h2 className="font-bold">当前账号</h2>
+              <p>{account?.email || user?.nickname || user?.username}</p>
               <p className="text-sm text-base-content/60">
                 {isBangmioUser ? '当前使用 Bangmio 账号。' : '当前使用 Bangumi 账号。'}
               </p>
+              {user?.username ? (
+                <Link className="link link-primary block mt-3" href="/profile">
+                  查看个人主页
+                </Link>
+              ) : null}
               {isBangmioUser ? (
                 <>
                   <button

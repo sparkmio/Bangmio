@@ -77,16 +77,22 @@ export async function safeApiFetch<T>(path: string, init: RequestInit = {}) {
   }
 }
 
-export function imageUrls(images?: {
+type ImageVariants = {
   large?: string
   medium?: string
   common?: string
   grid?: string
-}) {
+}
+
+export function imageUrls(
+  images?: ImageVariants,
+  order: ReadonlyArray<keyof ImageVariants> = ['large', 'medium', 'common', 'grid']
+) {
   if (!images) return []
   // Bangumi 的不同尺寸封面走同一图床但并非总能一起加载成功，
   // 保留全部候选，调用方可以在大图失败时依次回退到更小的尺寸。
-  const candidates = [images.large, images.medium, images.common, images.grid]
+  const candidates = order
+    .map(size => images[size])
     .filter((url): url is string => typeof url === 'string' && url.length > 0)
     .map(bangumiImage)
   return [...new Set([...candidates, ...candidates.map(bangumiImageFallback)])]

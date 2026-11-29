@@ -609,6 +609,29 @@ html[data-theme='dark'] .bm-auth-page {
   align-self: start;
 }
 
+@media (min-width: 961px) {
+  .bm-detail-hero[data-layout='overview'] .bm-detail-hero-content {
+    grid-template-rows: auto 1fr;
+  }
+  .bm-detail-hero[data-layout='overview'] .bm-detail-info-card {
+    align-self: start;
+  }
+  .bm-detail-hero[data-layout='overview'] :is(.bm-detail-poster, .bm-collection-editor) {
+    align-self: end;
+  }
+  .bm-detail-collection-wrap:not([hidden]) {
+    display: contents;
+  }
+  .bm-detail-collection-wrap > .bm-collection-editor {
+    grid-area: collection;
+  }
+  .bm-detail-collection-wrap > .bm-watch-progress-card {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    margin-top: 0;
+  }
+}
+
 .bm-detail-poster > img,
 .bm-detail-poster > span {
   display: block;
@@ -840,9 +863,8 @@ html[data-theme='dark'] .bm-auth-page {
   color: var(--bm-text);
   border: 1px solid color-mix(in srgb, var(--bm-line) 86%, transparent);
   border-radius: 14px;
-  background: color-mix(in srgb, var(--bm-surface) 82%, transparent);
+  background: var(--bm-surface);
   box-shadow: 0 10px 28px rgba(77, 47, 54, 0.07);
-  backdrop-filter: blur(10px);
 }
 
 .bm-collection-editor.is-loading {
@@ -875,20 +897,12 @@ html[data-theme='dark'] .bm-auth-page {
   margin-top: 10px;
 }
 
-.bm-collection-toolbar:has(.bm-watch-progress-card) {
-  grid-template-areas: 'status rating' 'progress progress';
-}
-
 .bm-collection-toolbar > .bm-collection-status {
   grid-area: status;
 }
 
 .bm-collection-toolbar > .bm-collection-rating {
   grid-area: rating;
-}
-
-.bm-collection-toolbar > .bm-watch-progress-card {
-  grid-area: progress;
 }
 
 .bm-collection-status {
@@ -1032,6 +1046,44 @@ html[data-theme='dark'] .bm-auth-page {
   min-height: 34px;
   padding: 0 13px;
   font-size: 11px;
+}
+
+@media (min-width: 961px) {
+  .bm-collection-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 10px;
+  }
+  .bm-collection-actions {
+    flex-direction: column;
+    align-items: end;
+    justify-content: end;
+    gap: 4px;
+    max-width: 15ch;
+  }
+  .bm-collection-actions button {
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='off']) .bm-detail-tab-panel {
+    animation: bm-detail-enter 160ms ease-out;
+  }
+  html:not([data-motion='off']) .bm-collection-menu {
+    animation: bm-detail-enter 120ms ease-out;
+  }
+}
+
+@keyframes bm-detail-enter {
+  from {
+    opacity: 0.88;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .bm-collection-login {
@@ -1578,11 +1630,11 @@ html[data-theme='dark'] .bm-auth-page {
   display: grid;
   gap: 10px;
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  margin: 12px 0 0;
+  padding: 12px 16px;
+  border: 1px solid var(--bm-line);
+  border-radius: 14px;
+  background: var(--bm-surface);
 }
 .bm-watch-progress-head {
   display: flex;
@@ -1926,13 +1978,6 @@ html[data-theme='dark'] .bm-auth-page {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: 'status' 'rating';
     gap: 12px;
-  }
-  .bm-collection-toolbar:has(.bm-watch-progress-card) {
-    grid-template-areas: 'status' 'progress' 'rating';
-  }
-  .bm-watch-progress-card {
-    padding-top: 10px;
-    border-top: 1px solid var(--bm-line);
   }
   .bm-collection-rating {
     justify-content: center;
@@ -2813,6 +2858,30 @@ html[data-theme='dark'] .bm-card {
 .bm-dock-desktop .bm-dock-pill:focus-visible .bm-dock-label {
   opacity: 1;
   transform: translateX(0);
+}
+.bm-dock-scroll > .bm-dock-detail,
+.bm-dock-scroll > .bm-dock-global {
+  display: contents;
+}
+.bm-dock-global-on-error,
+.bm-dock-mobile-track.bm-dock-global-on-error,
+.bm-site-shell:has([data-anime-not-found]) .bm-dock-detail {
+  display: none;
+}
+.bm-site-shell:has([data-anime-not-found]) .bm-dock-scroll > .bm-dock-global-on-error {
+  display: contents;
+}
+.bm-site-shell:has([data-anime-not-found]) .bm-dock-mobile-track.bm-dock-global-on-error {
+  display: flex;
+}
+@media (min-width: 820px) and (orientation: landscape) {
+  .bm-site-shell:has([data-anime-not-found]) .bm-dock-label {
+    opacity: 1;
+    transform: none;
+  }
+  .bm-site-shell:has([data-anime-not-found]) .bm-shell-content {
+    margin-left: 170px;
+  }
 }
 .bm-dock-mobile-track {
   display: flex;
