@@ -2865,21 +2865,21 @@ html[data-theme='dark'] .bm-card {
 }
 .bm-dock-global-on-error,
 .bm-dock-mobile-track.bm-dock-global-on-error,
-.bm-site-shell:has([data-anime-not-found]) .bm-dock-detail {
+.bm-site-shell:has([data-bangmio-not-found]) .bm-dock-detail {
   display: none;
 }
-.bm-site-shell:has([data-anime-not-found]) .bm-dock-scroll > .bm-dock-global-on-error {
+.bm-site-shell:has([data-bangmio-not-found]) .bm-dock-scroll > .bm-dock-global-on-error {
   display: contents;
 }
-.bm-site-shell:has([data-anime-not-found]) .bm-dock-mobile-track.bm-dock-global-on-error {
+.bm-site-shell:has([data-bangmio-not-found]) .bm-dock-mobile-track.bm-dock-global-on-error {
   display: flex;
 }
 @media (min-width: 820px) and (orientation: landscape) {
-  .bm-site-shell:has([data-anime-not-found]) .bm-dock-label {
+  .bm-site-shell:has([data-bangmio-not-found]) .bm-dock-label {
     opacity: 1;
     transform: none;
   }
-  .bm-site-shell:has([data-anime-not-found]) .bm-shell-content {
+  .bm-site-shell:has([data-bangmio-not-found]) .bm-shell-content {
     margin-left: 170px;
   }
 }

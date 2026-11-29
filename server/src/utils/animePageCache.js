@@ -17,7 +17,7 @@ export async function serveCachedAnime(request, ctx, render, cache = globalThis.
   ) return render()
 
   // Bump this namespace when changing cached HTML or cache eligibility.
-  const key = new Request(new URL('/_bangmio-cache/html-v4' + url.pathname, url.origin))
+  const key = new Request(new URL('/_bangmio-cache/html-v5' + url.pathname, url.origin))
   const hit = await cache.match(key).catch(() => null)
   if (hit) {
     const response = new Response(hit.body, hit)
