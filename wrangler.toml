@@ -20,7 +20,6 @@ BANGMIO_API_ORIGIN = 'https://bangmio.site'
 OAUTH_REDIRECT_URI = "https://bangmio.site/login/callback"
 TURNSTILE_HOSTNAMES = "bangmio.site,www.bangmio.site,bangmio-next.sparkmio.workers.dev"
 TURNSTILE_SITE_KEY = "0x4AAAAAAEd1MmT7-jbdtWBA"
-ZHIPU_MODEL = "glm-5.3-flash"
 
 [[durable_objects.bindings]]
 name = "RATE_LIMITS"

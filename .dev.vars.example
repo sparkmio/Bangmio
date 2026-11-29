@@ -15,3 +15,6 @@ BGMIO_SALT=change-me-to-a-random-salt
 # Resend 邮件服务（不要提交真实密钥；生产环境请配置为 Cloudflare Worker Secret）
 RESEND_API_KEY=re_your_resend_api_key
 RESEND_FROM=Bangmio <signup@bangmio.site>
+
+# 阶跃星辰 AI 助手密钥，生产环境通过 Cloudflare Worker Secret 配置
+STEPFUN_API_KEY=your_stepfun_api_key

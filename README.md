@@ -53,6 +53,10 @@ Bangumi (bgm.tv) 第三方客户端。支持 OAuth 登录、动画浏览与搜�
 
 生产环境不需要 D1 或邮件服务。旧邮箱账号、密码找回和绑定入口已停用；登录请使用 Bangumi OAuth 或 Access Token，收藏仍保存在 Bangumi。
 
+## AI 助手配置
+
+部署 AI 助手前，在 Cloudflare Worker `bangmio-next` 的 **Settings → Variables and Secrets** 中添加 `STEPFUN_API_KEY`，类型选 **Secret**。本地通过 Wrangler 预览时可使用 `.dev.vars` 配置该变量。助手使用阶跃星辰 `step-3.7-flash` 的低思考档。
+
 ## Cloudflare Workers 部署
 
 当前项目使用根目录的 `wrangler.toml` 和 OpenNext 配置，不再使用旧版 Pages 的 `client/dist` 静态目录。先执行 dry-run 检查，再部署：

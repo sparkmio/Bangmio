@@ -25,7 +25,7 @@ export default async function CharacterPage({ params }: { params: Promise<{ id: 
   const list = Array.isArray(subjects?.data) ? subjects.data : []
   return (
     <>
-      <div className="detail-hero panel">
+      <div className="detail-hero panel" data-ai-public>
         <div className="detail-cover cover-placeholder">{character.name?.slice(0, 1) || '人'}</div>
         <div className="detail-content">
           <div className="eyebrow">Character</div>
@@ -38,7 +38,7 @@ export default async function CharacterPage({ params }: { params: Promise<{ id: 
           </div>
         </div>
       </div>
-      <section>
+      <section data-ai-public>
         <h2>出演作品</h2>
         {!subjects ? (
           <DataUnavailable label="出演作品" />

@@ -11,7 +11,7 @@ beforeEach(() => {
   window.history.replaceState({}, '', '/anime/42')
   main = document.createElement('main')
   main.innerHTML =
-    '<h1>old public content</h1><section data-ai-private>private collection</section>'
+    '<article data-ai-public><h1>old public content</h1><section data-ai-private>private collection</section></article>'
   document.body.append(main)
   container = document.createElement('div')
   document.body.append(container)
@@ -63,7 +63,7 @@ describe('AI consent and freshness', () => {
     main.querySelector('h1')!.textContent = 'new public content'
     await send()
     const context = JSON.parse(fetcher.mock.calls[0][1].body).context
-    expect(context).toContain('new public content')
+    expect(context).toBe('<article><h1>new public content</h1></article>')
     expect(context).not.toContain('old public content')
     expect(context).not.toContain('private collection')
   })

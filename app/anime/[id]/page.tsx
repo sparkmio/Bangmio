@@ -105,6 +105,7 @@ export default async function AnimeDetailPage({
 
   return (
     <div
+      data-ai-public
       data-bangmio-cache="public"
       data-bangmio-degraded={
         staleData ||

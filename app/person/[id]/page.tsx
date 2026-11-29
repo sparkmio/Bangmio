@@ -17,7 +17,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
   const portrait = imageUrl(person.images)
   return (
     <>
-      <div className="detail-hero panel">
+      <div className="detail-hero panel" data-ai-public>
         {portrait ? (
           <img className="detail-cover" src={portrait} alt={person.name || '人物'} />
         ) : (
@@ -39,7 +39,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
           </div>
         </div>
       </div>
-      <section>
+      <section data-ai-public>
         <h2>参与作品</h2>
         {!subjects ? (
           <DataUnavailable label="参与作品" />

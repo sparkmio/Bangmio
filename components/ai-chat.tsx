@@ -12,7 +12,7 @@ import {
 } from 'react'
 import { usePathname } from 'next/navigation'
 import type { ApiResult } from '@/lib/types'
-import { pageContext } from '@/lib/ai-context'
+import { isPublicDetailPath, pageContext } from '@/lib/ai-context'
 import { RichText } from './rich-text'
 
 type Message = { role: 'user' | 'assistant'; content: string }
@@ -199,7 +199,7 @@ function MarkdownMessage({ content }: { content: string }) {
   return <div className="bm-ai-markdown">{blocks}</div>
 }
 
-export function AiChat({ context }: { context?: string }) {
+export function AiChat() {
   const pathname = usePathname()
   const [open, setOpen] = useState(false)
   const [conversations, setConversations] = useState<Conversation[]>([])
@@ -207,7 +207,7 @@ export function AiChat({ context }: { context?: string }) {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
-  const isDetailPage = /^\/(anime|person|character)\/\d+\/?$/.test(pathname)
+  const isDetailPage = isPublicDetailPath(pathname)
   const suggestions = isDetailPage ? DETAIL_SUGGESTIONS : GENERAL_SUGGESTIONS
   const [includeContext, setIncludeContext] = useState(false)
   const [error, setError] = useState('')
@@ -294,7 +294,7 @@ export function AiChat({ context }: { context?: string }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: nextMessages,
-          context: includeContext && contextAllowed ? pageContext(context) : ''
+          context: includeContext && contextAllowed ? pageContext() : ''
         })
       })
       const payload = (await response.json().catch(() => ({}))) as ApiResult<{ message?: string }>
@@ -396,9 +396,7 @@ export function AiChat({ context }: { context?: string }) {
             ))}
           </div>
           <form className="bm-ai-form" onSubmit={submit}>
-            <p className="text-xs mb-2">
-              发送的问题将交由第三方 AI 服务处理。不会自动读取账号页面或发送收藏记录。
-            </p>
+            <p className="text-xs mb-2">发送的消息将交由阶跃星辰处理。</p>
             {contextAllowed ? (
               <label className="text-xs flex gap-2 mb-2">
                 <input
@@ -406,7 +404,7 @@ export function AiChat({ context }: { context?: string }) {
                   checked={includeContext}
                   onChange={event => setIncludeContext(event.target.checked)}
                 />
-                附带当前公开条目内容（不含收藏盒）
+                附带当前标签页的公开条目内容
               </label>
             ) : null}
             {error ? <p className="bm-ai-error">{error}</p> : null}
