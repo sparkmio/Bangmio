@@ -34,6 +34,7 @@ export default defineConfig({
             '.cache/**',
             '.next/**',
             '.open-next/**',
+            '.wrangler/**',
             'client/src/components/**/*.test.js',
             'vue-reference/src/components/**/*.test.js',
             'lib/ai-context.test.ts'
@@ -52,7 +53,7 @@ export default defineConfig({
             'app/**/*.test.tsx',
             'lib/ai-context.test.ts'
           ],
-          exclude: ['**/node_modules/**', '**/dist/**', '.cache/**', '.next/**', '.open-next/**']
+          exclude: ['**/node_modules/**', '**/dist/**', '.cache/**', '.next/**', '.open-next/**', '.wrangler/**']
         }
       }
     ]
