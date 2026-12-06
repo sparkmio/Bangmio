@@ -115,14 +115,17 @@ app.get('/oauth-url', c => {
 })
 
 app.post('/oauth-callback', async c => {
+  let failurePhase = 'read_callback'
   try {
     const { code, state } = await c.req.json()
     if (!code || !state) return c.json({ error: '缺少授权码或 state' }, 400)
+    failurePhase = 'validate_state'
     const expectedState = getCookie(c, OAUTH_STATE_COOKIE)
     deleteCookie(c, OAUTH_STATE_COOKIE, oauthCookieOptions(c, { maxAge: 0 }))
     if (!expectedState || state !== expectedState) {
       return c.json({ error: '授权状态无效或已过期，请重新登录' }, 400)
     }
+    failurePhase = 'exchange_code'
     const { appId, appSecret } = getOAuthCredentials(c.env, '/user/oauth-callback')
     const { accessToken, refreshToken } = await exchangeBangumiOAuthCode({
       code,
@@ -130,8 +133,10 @@ app.post('/oauth-callback', async c => {
       appSecret,
       redirectUri: redirectUri(c)
     })
+    failurePhase = 'load_profile'
     const client = getClient(accessToken, isChina(c))
     const user = await client.get('/v0/me')
+    failurePhase = 'set_session_cookies'
     setBangumiAccessCookie(c, accessToken)
     setBangumiRefreshCookie(c, refreshToken)
     return c.json({ data: { user, authenticated: true } })
@@ -164,7 +169,17 @@ app.post('/oauth-callback', async c => {
         503
       )
     }
-    return c.json({ error: '授权失败，请确保回调地址已在 bgm.tv/dev/app 设置' }, 500)
+    logError('Bangumi OAuth callback failed', {
+      phase: failurePhase,
+      errorName: err?.name,
+      upstreamStatus: err?.response?.status,
+      upstreamHost: err?.upstreamSource,
+      causeName: err?.cause?.name
+    })
+    if (failurePhase === 'load_profile') {
+      return c.json({ error: 'Bangumi 已完成授权，但读取用户资料失败，请稍后重试' }, 502)
+    }
+    return c.json({ error: 'Bangumi OAuth 回调处理失败，请稍后重试' }, 500)
   }
 })
 

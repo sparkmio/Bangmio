@@ -16150,14 +16150,17 @@ app2.get("/oauth-url", (c) => {
   return c.json({ data: url });
 });
 app2.post("/oauth-callback", async (c) => {
+  let failurePhase = "read_callback";
   try {
     const { code, state } = await c.req.json();
     if (!code || !state) return c.json({ error: "\u7F3A\u5C11\u6388\u6743\u7801\u6216 state" }, 400);
+    failurePhase = "validate_state";
     const expectedState = getCookie(c, OAUTH_STATE_COOKIE);
     deleteCookie(c, OAUTH_STATE_COOKIE, oauthCookieOptions(c, { maxAge: 0 }));
     if (!expectedState || state !== expectedState) {
       return c.json({ error: "\u6388\u6743\u72B6\u6001\u65E0\u6548\u6216\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55" }, 400);
     }
+    failurePhase = "exchange_code";
     const { appId, appSecret } = getOAuthCredentials(c.env, "/user/oauth-callback");
     const { accessToken, refreshToken } = await exchangeBangumiOAuthCode({
       code,
@@ -16165,8 +16168,10 @@ app2.post("/oauth-callback", async (c) => {
       appSecret,
       redirectUri: redirectUri2(c)
     });
+    failurePhase = "load_profile";
     const client = getClient(accessToken, isChina2(c));
     const user = await client.get("/v0/me");
+    failurePhase = "set_session_cookies";
     setBangumiAccessCookie(c, accessToken);
     setBangumiRefreshCookie(c, refreshToken);
     return c.json({ data: { user, authenticated: true } });
@@ -16199,7 +16204,17 @@ app2.post("/oauth-callback", async (c) => {
         503
       );
     }
-    return c.json({ error: "\u6388\u6743\u5931\u8D25\uFF0C\u8BF7\u786E\u4FDD\u56DE\u8C03\u5730\u5740\u5DF2\u5728 bgm.tv/dev/app \u8BBE\u7F6E" }, 500);
+    logError("Bangumi OAuth callback failed", {
+      phase: failurePhase,
+      errorName: err?.name,
+      upstreamStatus: err?.response?.status,
+      upstreamHost: err?.upstreamSource,
+      causeName: err?.cause?.name
+    });
+    if (failurePhase === "load_profile") {
+      return c.json({ error: "Bangumi \u5DF2\u5B8C\u6210\u6388\u6743\uFF0C\u4F46\u8BFB\u53D6\u7528\u6237\u8D44\u6599\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5" }, 502);
+    }
+    return c.json({ error: "Bangumi OAuth \u56DE\u8C03\u5904\u7406\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5" }, 500);
   }
 });
 app2.post("/refresh-token", async (c) => {
