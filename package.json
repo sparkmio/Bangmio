@@ -56,7 +56,7 @@
     "wrangler": "^4.169.0"
   },
   "dependencies": {
-    "hono": "^4.13.18",
+    "hono": "^4.13.28",
     "linkedom": "^0.18.12",
     "next": "16.4.6",
     "react": "^19.2.8",
