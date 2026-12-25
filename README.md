@@ -51,6 +51,8 @@ Bangumi (bgm.tv) 第三方客户端。支持 OAuth 登录、动画浏览与搜�
 
 修改 Worker 变量后请重新部署一次，再从 `https://bangmio.site` 发起登录。不要使用 `www` 或 `pages.dev` 地址测试 OAuth。授权返回后如果仍失败，页面会区分显示：配置错误、回调地址/授权码错误，或 Bangumi 上游暂时不可用。
 
+如果日志显示 `phase=load_profile`，说明授权码已经兑换成功，不要修改回调地址或刷新旧回调页。资料接口超时时，Worker 会用官方授权结果或 `token_status` 确认的 UID 查询官方公开资料；不会向镜像发送令牌。无法确认账号时返回 503，明确拒绝令牌时返回 401。重试请从登录页重新发起授权。
+
 生产环境不需要 D1 或邮件服务。旧邮箱账号、密码找回和绑定入口已停用；登录请使用 Bangumi OAuth 或 Access Token，收藏仍保存在 Bangumi。
 
 ## AI 助手配置

@@ -29,6 +29,9 @@ export const HTTP_TIMEOUT = 8000
 /** Bangumi 官方 API 主机 */
 export const BGM_API_HOST = 'api.bgm.tv'
 
+/** Bangumi API 建议在开源服务端的 UA 中标明开发者、应用名与项目地址。 */
+export const BGM_USER_AGENT = 'sparkmio/Bangmio (https://github.com/sparkmio/Bangmio)'
+
 /** Bangumi 镜像主机（国内加速） */
 export const BGM_MIRROR_HOST = 'api.bgm.lat'
 

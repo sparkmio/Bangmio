@@ -1,7 +1,7 @@
 import { parsePositiveId } from '../utils/validation.js'
 import { logWarn } from '../utils/logger.js'
 import { withUpstreamCircuit } from '../utils/upstreamCircuit.js'
-import { BGM_API_HOST, BGM_MIRROR_HOST } from '../config.js'
+import { BGM_API_HOST, BGM_MIRROR_HOST, BGM_USER_AGENT } from '../config.js'
 
 const BGM_API = 'https://' + BGM_API_HOST
 const BGM_PROXY = 'https://' + BGM_MIRROR_HOST
@@ -24,9 +24,11 @@ function rewriteImageUrls(data) {
 }
 
 function headers(token) {
-  return token
-    ? { 'User-Agent': 'Bangmio/anime-manager', Authorization: `Bearer ${token}` }
-    : { 'User-Agent': 'Bangmio/anime-manager' }
+  return {
+    'User-Agent': BGM_USER_AGENT,
+    Accept: 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {})
+  }
 }
 
 function apiBases(isChina) {
@@ -61,10 +63,13 @@ function logAttemptFailure(path, base, isChina, startedAt, error) {
 async function bgmRequest(
   method,
   path,
-  { token, body, params, isChina = false, timeout = 8000 } = {}
+  { token, body, params, isChina = false, timeout = 8000, profileLookup = false } = {}
 ) {
   let lastError
-  const canRetry = !token && (method === 'GET' || (method === 'POST' && path === '/v0/search/subjects'))
+  // 登录和会话恢复有自己的时限，不受公开条目请求的 4 秒限制和熔断状态影响。
+  const isProfile = profileLookup || (method === 'GET' && path === '/v0/me')
+  const canRetry = !token && !isProfile &&
+    (method === 'GET' || (method === 'POST' && path === '/v0/search/subjects'))
   for (const base of canRetry ? apiBases(isChina) : [BGM_API]) {
     const startedAt = Date.now()
     const url = new URL(base + path)
@@ -72,29 +77,46 @@ async function bgmRequest(
       if (value != null) url.searchParams.set(key, String(value))
     }
     try {
-      return await withUpstreamCircuit(url, async () => {
+      const request = async () => {
         const requestHeaders = headers(token)
         if (body !== undefined) requestHeaders['Content-Type'] = 'application/json'
         const res = await fetch(url.toString(), {
           ...(method === 'GET' ? {} : { method }),
           headers: requestHeaders,
           redirect: 'manual',
-          signal: AbortSignal.timeout(Math.min(timeout, 4000)),
+          ...(token || isProfile ? { cache: 'no-store' } : {}),
+          signal: AbortSignal.timeout(isProfile ? timeout : Math.min(timeout, 4000)),
           ...(body === undefined ? {} : { body: JSON.stringify(body) })
+        }).catch(error => {
+          // workerd can report a lost upstream connection as a plain Error.
+          if (isProfile && error?.name === 'Error' && !error.response) {
+            throw Object.assign(new Error('Profile request failed', { cause: error }), { name: 'NetworkError' })
+          }
+          throw error
         })
         if (res.status >= 300 && res.status < 400) {
-          throw apiError(502, { error: 'Unexpected upstream redirect' }, undefined, base)
+          await res.body?.cancel().catch(() => {})
+          throw Object.assign(apiError(502, { error: 'Unexpected upstream redirect' }, undefined, base), {
+            name: 'UnexpectedRedirectError'
+          })
+        }
+        // A stalled error body must not turn a definite 401/403 into a recoverable timeout.
+        if (isProfile && !res.ok) {
+          await res.body?.cancel().catch(() => {})
+          throw apiError(res.status, {}, undefined, base)
         }
         const text = await res.text()
         let data
         try {
           data = text ? JSON.parse(text) : {}
         } catch (cause) {
+          if (isProfile) throw Object.assign(new Error('Invalid profile response'), { name: 'InvalidProfileError' })
           throw apiError(res.ok || res.status >= 500 ? 502 : res.status, { error: 'Invalid JSON response' }, cause, base)
         }
         if (!res.ok) throw apiError(res.status, data, undefined, base)
         return rewriteImageUrls(data)
-      })
+      }
+      return await (isProfile ? request() : withUpstreamCircuit(url, request))
     } catch (error) {
       if (!canRetry || (error?.response?.status < 500 && error?.response?.status !== 429)) throw error
       lastError = error
@@ -102,6 +124,11 @@ async function bgmRequest(
     }
   }
   throw lastError || new Error('Bangumi API unavailable')
+}
+
+// /v0/users/{username} 无法按数字 UID 查询已改名的用户。旧版官方接口支持 UID。
+export function getOfficialUserById(id) {
+  return bgmRequest('GET', `/user/${requiredId(id)}`, { profileLookup: true, timeout: 2500 })
 }
 
 async function bgmGet(path, token, params, isChina = false, timeout = 8000) {

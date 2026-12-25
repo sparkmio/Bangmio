@@ -40,9 +40,9 @@ describe('verifyBangumiUsername', () => {
     expect(mockGet).toHaveBeenCalledWith('/v0/me')
   })
 
-  it('nickname 或 id 匹配也算通过', async () => {
+  it('允许官方 UID，但不能用可重复的昵称代替 username', async () => {
     mockGet.mockResolvedValueOnce({ id: 12345, username: 'someone', nickname: '某昵称' })
-    expect(await verifyBangumiUsername('t', '某昵称')).toBe(true)
+    expect(await verifyBangumiUsername('t', '某昵称')).toBe(false)
 
     mockGet.mockResolvedValueOnce({ id: 12345, username: 'someone', nickname: '' })
     expect(await verifyBangumiUsername('t', '12345')).toBe(true)

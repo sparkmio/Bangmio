@@ -336,7 +336,9 @@ describe('getClient', () => {
     const [url, opts] = global.fetch.mock.calls[0]
     expect(url).toBe('https://api.bgm.tv/v0/me')
     expect(opts.headers.Authorization).toBe('Bearer my-token')
-    expect(opts.headers['User-Agent']).toBe('Bangmio/anime-manager')
+    expect(opts.headers['User-Agent']).toBe('sparkmio/Bangmio (https://github.com/sparkmio/Bangmio)')
+    expect(opts.headers.Accept).toBe('application/json')
+    expect(opts.cache).toBe('no-store')
   })
 
   it('client.get 透传 params 到 query string', async () => {

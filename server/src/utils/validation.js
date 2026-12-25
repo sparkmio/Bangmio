@@ -5,6 +5,12 @@ export function parsePositiveId(value) {
   return Number.isSafeInteger(id) && id > 0 ? id : null
 }
 
+// OAuth UID/expiry values can be numbers or decimal strings, never arrays or booleans.
+export function parseProviderInteger(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^[1-9]\d*$/.test(value))) return null
+  return parsePositiveId(value)
+}
+
 export function parseBoundedInteger(value, { min, max, fallback }) {
   if (value === undefined || value === null || value === '') return fallback
   const text = String(value).trim()

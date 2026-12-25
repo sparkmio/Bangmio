@@ -3618,6 +3618,7 @@ var CACHE_TTL_BILIBILI = 10 * 60 * 1e3;
 var CACHE_TTL_COMMENTS = 5 * 60 * 1e3;
 var CACHE_TTL_MOEGIRL = 30 * 60 * 1e3;
 var BGM_API_HOST = "api.bgm.tv";
+var BGM_USER_AGENT = "sparkmio/Bangmio (https://github.com/sparkmio/Bangmio)";
 var BGM_MIRROR_HOST = "api.bgm.lat";
 var RATE_LIMIT_WINDOW = 60 * 1e3;
 var RATE_LIMIT_MAX_POST = 10;
@@ -3875,8 +3876,64 @@ async function fetchBangumiHTML(bases, path) {
   throw failure || new Error("Bangumi HTML unavailable");
 }
 
+// server/src/utils/validation.js
+function parsePositiveId(value) {
+  const text = String(value ?? "").trim();
+  if (!/^\d+$/.test(text)) return null;
+  const id = Number(text);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+function parseProviderInteger(value) {
+  if (typeof value !== "number" && !(typeof value === "string" && /^[1-9]\d*$/.test(value))) return null;
+  return parsePositiveId(value);
+}
+function parseBoundedInteger(value, { min, max, fallback }) {
+  if (value === void 0 || value === null || value === "") return fallback;
+  const text = String(value).trim();
+  if (!/^-?\d+$/.test(text)) return null;
+  const number = Number(text);
+  return Number.isInteger(number) && number >= min && number <= max ? number : null;
+}
+
 // server/src/services/oauth.js
 var BGM_OFFICIAL_OAUTH_BASE = "https://bgm.tv";
+function postOAuthForm(path, params, timeout) {
+  return fetchWithTimeout(
+    `${BGM_OFFICIAL_OAUTH_BASE}/oauth/${path}`,
+    {
+      method: "POST",
+      headers: {
+        "User-Agent": BGM_USER_AGENT,
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json"
+      },
+      body: params.toString(),
+      redirect: "manual",
+      cache: "no-store"
+    },
+    timeout
+  );
+}
+async function getBangumiTokenUserId(accessToken) {
+  const response = await postOAuthForm(
+    "token_status",
+    new URLSearchParams({ access_token: accessToken }),
+    2500
+  );
+  const data = await response.json().catch(() => null);
+  if (response.status === 401 || response.status === 403 || response.status < 500 && data?.error === "invalid_token") {
+    throw Object.assign(new Error("Invalid Bangumi token"), { code: "invalid_token" });
+  }
+  const userId = parseProviderInteger(data?.user_id);
+  const expires = parseProviderInteger(data?.expires);
+  if (!response.ok || data?.error || !userId || !expires || data.access_token !== void 0 && data.access_token !== accessToken) {
+    throw Object.assign(new Error("Invalid Bangumi token status"), { name: "TokenStatusError" });
+  }
+  if (expires <= Date.now() / 1e3) {
+    throw Object.assign(new Error("Expired Bangumi token"), { code: "invalid_token" });
+  }
+  return userId;
+}
 async function exchangeBangumiOAuthCode({
   code,
   appId,
@@ -3896,21 +3953,27 @@ async function exchangeBangumiOAuthCode({
     params.set("refresh_token", code);
   }
   try {
-    const response = await fetchWithTimeout(`${BGM_OFFICIAL_OAUTH_BASE}/oauth/access_token`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json"
-      },
-      body: params.toString(),
-      redirect: "manual"
-    }, 5e3);
+    const response = await postOAuthForm("access_token", params, 5e3);
+    if (response.status >= 500 || response.status === 429 || response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {
+      });
+      throw Object.assign(new Error("Bangumi OAuth endpoint unavailable"), {
+        name: "OAuthUpstreamError"
+      });
+    }
     const data = await response.json().catch(() => ({}));
     const accessToken = data?.access_token;
-    if (response.ok && accessToken) {
+    if (response.ok && !data?.error && typeof accessToken === "string" && accessToken.trim()) {
+      const userId = parseProviderInteger(data.user_id);
+      if (data.user_id !== void 0 && !userId || data.expires_in !== void 0 && !parseProviderInteger(data.expires_in)) {
+        throw Object.assign(new Error("Invalid Bangumi grant identity"), {
+          name: "InvalidGrantIdentityError"
+        });
+      }
       return {
         accessToken,
-        refreshToken: data?.refresh_token || ""
+        refreshToken: typeof data.refresh_token === "string" ? data.refresh_token : "",
+        ...userId ? { userId } : {}
       };
     }
     const error = new Error(data?.error_description || data?.error || `HTTP ${response.status}`);
@@ -4459,21 +4522,6 @@ function buildVerificationEmailHTML(code) {
 </html>`;
 }
 
-// server/src/utils/validation.js
-function parsePositiveId(value) {
-  const text = String(value ?? "").trim();
-  if (!/^\d+$/.test(text)) return null;
-  const id = Number(text);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
-}
-function parseBoundedInteger(value, { min, max, fallback }) {
-  if (value === void 0 || value === null || value === "") return fallback;
-  const text = String(value).trim();
-  if (!/^-?\d+$/.test(text)) return null;
-  const number = Number(text);
-  return Number.isInteger(number) && number >= min && number <= max ? number : null;
-}
-
 // server/src/services/bangumi.js
 var BGM_API = "https://" + BGM_API_HOST;
 var BGM_PROXY = "https://" + BGM_MIRROR_HOST;
@@ -4493,7 +4541,11 @@ function rewriteImageUrls(data) {
   return data;
 }
 function headers(token) {
-  return token ? { "User-Agent": "Bangmio/anime-manager", Authorization: `Bearer ${token}` } : { "User-Agent": "Bangmio/anime-manager" };
+  return {
+    "User-Agent": BGM_USER_AGENT,
+    Accept: "application/json",
+    ...token ? { Authorization: `Bearer ${token}` } : {}
+  };
 }
 function apiBases(isChina7) {
   return isChina7 ? [BGM_PROXY, BGM_API] : [BGM_API, BGM_PROXY];
@@ -4517,9 +4569,10 @@ function logAttemptFailure(path, base, isChina7, startedAt, error) {
     timedOut: error?.name === "TimeoutError" || error?.cause?.name === "TimeoutError"
   });
 }
-async function bgmRequest(method, path, { token, body, params, isChina: isChina7 = false, timeout = 8e3 } = {}) {
+async function bgmRequest(method, path, { token, body, params, isChina: isChina7 = false, timeout = 8e3, profileLookup = false } = {}) {
   let lastError;
-  const canRetry = !token && (method === "GET" || method === "POST" && path === "/v0/search/subjects");
+  const isProfile = profileLookup || method === "GET" && path === "/v0/me";
+  const canRetry = !token && !isProfile && (method === "GET" || method === "POST" && path === "/v0/search/subjects");
   for (const base of canRetry ? apiBases(isChina7) : [BGM_API]) {
     const startedAt = Date.now();
     const url = new URL(base + path);
@@ -4527,29 +4580,46 @@ async function bgmRequest(method, path, { token, body, params, isChina: isChina7
       if (value != null) url.searchParams.set(key2, String(value));
     }
     try {
-      return await withUpstreamCircuit(url, async () => {
+      const request = async () => {
         const requestHeaders = headers(token);
         if (body !== void 0) requestHeaders["Content-Type"] = "application/json";
         const res = await fetch(url.toString(), {
           ...method === "GET" ? {} : { method },
           headers: requestHeaders,
           redirect: "manual",
-          signal: AbortSignal.timeout(Math.min(timeout, 4e3)),
+          ...token || isProfile ? { cache: "no-store" } : {},
+          signal: AbortSignal.timeout(isProfile ? timeout : Math.min(timeout, 4e3)),
           ...body === void 0 ? {} : { body: JSON.stringify(body) }
+        }).catch((error) => {
+          if (isProfile && error?.name === "Error" && !error.response) {
+            throw Object.assign(new Error("Profile request failed", { cause: error }), { name: "NetworkError" });
+          }
+          throw error;
         });
         if (res.status >= 300 && res.status < 400) {
-          throw apiError(502, { error: "Unexpected upstream redirect" }, void 0, base);
+          await res.body?.cancel().catch(() => {
+          });
+          throw Object.assign(apiError(502, { error: "Unexpected upstream redirect" }, void 0, base), {
+            name: "UnexpectedRedirectError"
+          });
+        }
+        if (isProfile && !res.ok) {
+          await res.body?.cancel().catch(() => {
+          });
+          throw apiError(res.status, {}, void 0, base);
         }
         const text = await res.text();
         let data;
         try {
           data = text ? JSON.parse(text) : {};
         } catch (cause) {
+          if (isProfile) throw Object.assign(new Error("Invalid profile response"), { name: "InvalidProfileError" });
           throw apiError(res.ok || res.status >= 500 ? 502 : res.status, { error: "Invalid JSON response" }, cause, base);
         }
         if (!res.ok) throw apiError(res.status, data, void 0, base);
         return rewriteImageUrls(data);
-      });
+      };
+      return await (isProfile ? request() : withUpstreamCircuit(url, request));
     } catch (error) {
       if (!canRetry || error?.response?.status < 500 && error?.response?.status !== 429) throw error;
       lastError = error;
@@ -4557,6 +4627,9 @@ async function bgmRequest(method, path, { token, body, params, isChina: isChina7
     }
   }
   throw lastError || new Error("Bangumi API unavailable");
+}
+function getOfficialUserById(id) {
+  return bgmRequest("GET", `/user/${requiredId(id)}`, { profileLookup: true, timeout: 2500 });
 }
 async function bgmGet(path, token, params, isChina7 = false, timeout = 8e3) {
   return bgmRequest("GET", path, { token, params, isChina: isChina7, timeout });
@@ -16069,9 +16142,102 @@ function Document4() {
 }
 setPrototypeOf(Document4, Document2).prototype = Document2.prototype;
 
+// server/src/services/bangumiProfile.js
+var usernamePattern = /^[a-zA-Z0-9_-]{1,64}$/;
+function invalidProfile() {
+  return Object.assign(new Error("Unverified Bangumi profile"), { name: "InvalidProfileError" });
+}
+function profileFields(profile, expectedId) {
+  const id = parseProviderInteger(profile?.id);
+  const username = profile?.username;
+  if (!id || expectedId !== void 0 && id !== expectedId || typeof username !== "string" || !usernamePattern.test(username))
+    throw invalidProfile();
+  const user = { id, username };
+  for (const field of ["nickname", "sign"]) {
+    if (typeof profile[field] === "string") user[field] = profile[field];
+  }
+  if (profile.avatar && typeof profile.avatar === "object") {
+    user.avatar = {};
+    for (const size of ["large", "medium", "small"]) {
+      if (typeof profile.avatar[size] === "string") user.avatar[size] = profile.avatar[size];
+    }
+  }
+  const group = parseProviderInteger(profile.user_group ?? profile.usergroup);
+  if (group) user.user_group = group;
+  return user;
+}
+function temporaryFailure(error) {
+  if (error?.name === "UnexpectedRedirectError") return false;
+  const status = error?.response?.status;
+  if (status != null) return status === 408 || status === 429 || status >= 500 && status < 600;
+  return ["TimeoutError", "AbortError", "NetworkError", "TypeError"].includes(error?.name);
+}
+function invalidBangumiToken(error) {
+  return error?.code === "invalid_token" || [401, 403].includes(error?.response?.status);
+}
+async function websiteProfile(id) {
+  const response = await fetch(`${BGM_OFFICIAL_OAUTH_BASE}/user/${id}`, {
+    headers: { "User-Agent": BGM_USER_AGENT, Accept: "text/html" },
+    redirect: "manual",
+    cache: "no-store",
+    signal: AbortSignal.timeout(2e3)
+  });
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => {
+    });
+    const location = response.headers.get("Location") || "";
+    const username = /^(?:https:\/\/bgm\.tv)?\/user\/([a-zA-Z0-9_-]{1,64})\/?$/.exec(location)?.[1];
+    if (![301, 302].includes(response.status) || !username || /^\d+$/.test(username))
+      throw invalidProfile();
+    return { id, username };
+  }
+  const { document } = parseHTML(await response.text());
+  const name = document.querySelector("#headerProfile .nameSingle .name");
+  if (name?.querySelector("a")?.getAttribute("href") !== `/user/${id}` || name.querySelector("small")?.textContent.trim() !== `@${id}`)
+    throw invalidProfile();
+  return { id, username: String(id) };
+}
+async function loadBangumiProfile(token, isChina7, grantUserId) {
+  if (!token || /\s/.test(token))
+    throw Object.assign(new Error("Invalid token"), { code: "invalid_token" });
+  const startedAt = Date.now();
+  let me;
+  try {
+    me = await getClient(token, isChina7).get("/v0/me");
+  } catch (error) {
+    if (!temporaryFailure(error)) throw error;
+    const id = grantUserId ?? await getBangumiTokenUserId(token);
+    if (!Number.isSafeInteger(id) || id <= 0) throw invalidProfile();
+    let data;
+    let recovery = "official_api";
+    try {
+      data = await getOfficialUserById(id);
+    } catch (lookupError) {
+      if (!temporaryFailure(lookupError)) throw invalidProfile();
+      recovery = "official_site";
+      data = await websiteProfile(id);
+    }
+    const profile = profileFields(data, id);
+    logWarn("Bangumi OAuth profile recovered", {
+      recovery,
+      errorName: error?.name,
+      upstreamStatus: error?.response?.status,
+      durationMs: Date.now() - startedAt
+    });
+    return profile;
+  }
+  return profileFields(me, grantUserId);
+}
+
 // server/src/routes/user.js
 var app2 = new Hono3();
 var OAUTH_STATE_COOKIE = "bangmio_oauth_state";
+for (const path of ["/auth", "/oauth-url", "/oauth-callback", "/refresh-token", "/me", "/logout"]) {
+  app2.use(path, async (c, next) => {
+    c.header("Cache-Control", "private, no-store");
+    await next();
+  });
+}
 function isChina2(c) {
   return (c.env?.CF_IP_COUNTRY || "") === "CN";
 }
@@ -16131,15 +16297,15 @@ app2.post("/auth", async (c) => {
   try {
     const token = String((await c.req.json()).token || "").trim();
     if (!token) return c.json({ data: null, error: "\u8BF7\u8F93\u5165 Access Token", code: 400 }, 400);
-    const client = getClient(token, isChina2(c));
-    const user = await client.get("/v0/me");
+    const user = await loadBangumiProfile(token, isChina2(c));
     setBangumiAccessCookie(c, token);
+    if (getBangumiRefreshToken(c)) clearBangumiRefreshCookie(c);
     return c.json({ data: { user, authenticated: true }, code: 200 });
   } catch (err) {
-    if (err.response?.status === 401 || err.response?.status === 403) {
+    if (invalidBangumiToken(err)) {
       return c.json({ data: null, error: "Token \u65E0\u6548\uFF0C\u8BF7\u68C0\u67E5", code: 401 }, 401);
     }
-    return c.json({ data: null, error: "\u9A8C\u8BC1\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5", code: 502 }, 502);
+    return c.json({ data: null, error: "Bangumi \u8D44\u6599\u670D\u52A1\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5", code: 503 }, 503);
   }
 });
 app2.get("/oauth-url", (c) => {
@@ -16150,6 +16316,7 @@ app2.get("/oauth-url", (c) => {
   return c.json({ data: url });
 });
 app2.post("/oauth-callback", async (c) => {
+  const startedAt = Date.now();
   let failurePhase = "read_callback";
   try {
     const { code, state } = await c.req.json();
@@ -16162,24 +16329,25 @@ app2.post("/oauth-callback", async (c) => {
     }
     failurePhase = "exchange_code";
     const { appId, appSecret } = getOAuthCredentials(c.env, "/user/oauth-callback");
-    const { accessToken, refreshToken } = await exchangeBangumiOAuthCode({
+    const { accessToken, refreshToken, userId } = await exchangeBangumiOAuthCode({
       code,
       appId,
       appSecret,
       redirectUri: redirectUri2(c)
     });
     failurePhase = "load_profile";
-    const client = getClient(accessToken, isChina2(c));
-    const user = await client.get("/v0/me");
+    const user = await loadBangumiProfile(accessToken, isChina2(c), userId);
     failurePhase = "set_session_cookies";
     setBangumiAccessCookie(c, accessToken);
-    setBangumiRefreshCookie(c, refreshToken);
+    if (refreshToken) setBangumiRefreshCookie(c, refreshToken);
+    else if (getBangumiRefreshToken(c)) clearBangumiRefreshCookie(c);
+    logInfo("Bangumi OAuth callback completed", { phase: "complete", durationMs: Date.now() - startedAt });
     return c.json({ data: { user, authenticated: true } });
   } catch (err) {
     if (err?.code === "provider_error") {
       logError("Bangumi OAuth token exchange failed", {
         status: err.providerStatus,
-        error: err.providerError
+        error: ["invalid_client", "invalid_grant"].includes(err.providerError) ? err.providerError : "provider_error"
       });
       if (err.providerError === "invalid_client") {
         return c.json(
@@ -16212,7 +16380,8 @@ app2.post("/oauth-callback", async (c) => {
       causeName: err?.cause?.name
     });
     if (failurePhase === "load_profile") {
-      return c.json({ error: "Bangumi \u5DF2\u5B8C\u6210\u6388\u6743\uFF0C\u4F46\u8BFB\u53D6\u7528\u6237\u8D44\u6599\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5" }, 502);
+      if (invalidBangumiToken(err)) return c.json({ error: "Bangumi \u672A\u63A5\u53D7\u5F53\u524D\u4EE4\u724C\uFF0C\u8BF7\u91CD\u65B0\u6388\u6743" }, 401);
+      return c.json({ error: "Bangumi \u6682\u65F6\u65E0\u6CD5\u786E\u8BA4\u8D26\u53F7\u8D44\u6599\uFF0C\u8BF7\u7A0D\u540E\u91CD\u65B0\u53D1\u8D77\u767B\u5F55" }, 503);
     }
     return c.json({ error: "Bangumi OAuth \u56DE\u8C03\u5904\u7406\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5" }, 500);
   }
@@ -16223,7 +16392,7 @@ app2.post("/refresh-token", async (c) => {
     const refreshToken = String(body?.refreshToken || getBangumiRefreshToken(c) || "").trim();
     if (!refreshToken) return c.json({ error: "\u7F3A\u5C11 refresh token" }, 400);
     const { appId, appSecret } = getOAuthCredentials(c.env, "/user/refresh-token");
-    const { accessToken, refreshToken: returnedRefreshToken } = await exchangeBangumiOAuthCode({
+    const { accessToken, refreshToken: returnedRefreshToken, userId } = await exchangeBangumiOAuthCode({
       code: refreshToken,
       appId,
       appSecret,
@@ -16232,24 +16401,25 @@ app2.post("/refresh-token", async (c) => {
     });
     const newRefreshToken = returnedRefreshToken || refreshToken;
     if (!accessToken) return c.json({ error: "\u5237\u65B0 Token \u5931\u8D25" }, 400);
-    const client = getClient(accessToken, isChina2(c));
-    const user = await client.get("/v0/me");
+    const user = await loadBangumiProfile(accessToken, isChina2(c), userId);
     setBangumiAccessCookie(c, accessToken);
     setBangumiRefreshCookie(c, newRefreshToken);
     return c.json({ data: { user, authenticated: true } });
   } catch (err) {
-    return c.json({ error: "\u5237\u65B0\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55" }, 500);
+    if (invalidBangumiToken(err) || err?.providerError === "invalid_grant")
+      return c.json({ error: "\u767B\u5F55\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55" }, 401);
+    return c.json({ error: "Bangumi \u6682\u65F6\u65E0\u6CD5\u5237\u65B0\u767B\u5F55\u72B6\u6001\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5" }, 503);
   }
 });
 app2.get("/me", async (c) => {
   try {
     const token = getBangumiAccessToken(c);
     if (!token) return c.json({ error: "\u672A\u767B\u5F55" }, 401);
-    const client = getClient(token, isChina2(c));
-    const user = await client.get("/v0/me");
+    const user = await loadBangumiProfile(token, isChina2(c));
     return c.json({ data: user });
   } catch (err) {
-    return c.json({ error: "\u767B\u5F55\u8FC7\u671F" }, 401);
+    if (invalidBangumiToken(err)) return c.json({ error: "\u767B\u5F55\u8FC7\u671F" }, 401);
+    return c.json({ error: "Bangumi \u8D44\u6599\u670D\u52A1\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5" }, 503);
   }
 });
 app2.post("/logout", (c) => {
@@ -16748,19 +16918,18 @@ async function verifyBangumiUsername(token, username, isChina7 = false) {
   const expiresAt = verifiedStore.get(key2);
   if (expiresAt && expiresAt > now) return true;
   try {
-    const client = getClient(token, isChina7);
-    const me = await client.get("/v0/me");
-    const match2 = me && (me.username === username || me.nickname === username || String(me.id) === username);
+    const me = await loadBangumiProfile(token, isChina7);
+    const match2 = me.username === username || String(me.id) === username;
     if (match2) {
       verifiedStore.set(key2, now + USERNAME_VERIFY_TTL);
       return true;
     }
-    logError("Bangumi \u76F4\u767B username \u4E0E token \u4E0D\u5339\u914D", { username });
+    logError("Bangumi \u76F4\u767B username \u4E0E token \u4E0D\u5339\u914D");
     return false;
   } catch (error) {
     logError("Bangumi \u76F4\u767B\u8EAB\u4EFD\u9A8C\u8BC1\u5931\u8D25", {
-      username,
-      reason: error instanceof Error ? error.message : "unknown"
+      errorName: error?.name,
+      upstreamStatus: error?.response?.status
     });
     return false;
   }

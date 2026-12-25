@@ -48,6 +48,8 @@ type AuthContextValue = {
 }
 
 const COOKIE_AUTH = '__bangumi_cookie__'
+// The Worker can spend 8s on /me, 2.5s each on status and UID, and 2s on bgm.tv.
+const SESSION_TIMEOUT_MS = 18000
 
 class EmailAccountsDisabled extends Error {}
 
@@ -80,7 +82,11 @@ function apiPath(path: string) {
   return path.startsWith('/api/') ? path : `/api/v1${path}`
 }
 
-async function readBangumiProfile(accessToken = '', signal?: AbortSignal) {
+async function readBangumiProfile(
+  accessToken = '',
+  signal?: AbortSignal,
+  retryUnavailable = false
+): Promise<User | null> {
   const response = await fetch(apiPath('/user/me'), {
     credentials: 'include',
     cache: 'no-store',
@@ -90,6 +96,10 @@ async function readBangumiProfile(accessToken = '', signal?: AbortSignal) {
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
     }
   })
+  // Only retry this read, never an OAuth code or a token write. Share the original deadline.
+  if (response.status === 503 && retryUnavailable && !signal?.aborted) {
+    return readBangumiProfile(accessToken, signal)
+  }
   if (!response.ok) return null
   const payload = (await response.json().catch(() => ({}))) as ApiResult<User>
   return payload.data?.username ? payload.data : null
@@ -307,10 +317,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
+    // A legacy token migration can race the callback and overwrite its new session cookies.
+    if (window.location.pathname === '/login/callback') {
+      setReady(true)
+      return
+    }
     migrateLegacyStorage()
     const recovery = new AbortController()
     recoveryRef.current = recovery
-    const requestSignal = () => AbortSignal.any([recovery.signal, AbortSignal.timeout(8000)])
+    const requestSignal = () =>
+      AbortSignal.any([recovery.signal, AbortSignal.timeout(SESSION_TIMEOUT_MS)])
 
     void (async () => {
       const storedBangmioToken = localStorage.getItem(KEYS.bangmioToken) || ''
@@ -361,7 +377,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      const profile = await readBangumiProfile('', requestSignal())
+      const profile = await readBangumiProfile('', requestSignal(), true)
       if (!recovery.signal.aborted && profile) setAuth('', profile, 'bangumi')
     })()
       .catch(() => null)

@@ -1,20 +1,36 @@
 'use client'
 
 import Link from 'next/link'
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import type { ApiResult, User } from '@/lib/types'
 import { useAuth } from '@/components/auth-provider'
 
 function safeRedirect(value: string | null) {
-  if (!value || !value.startsWith('/') || value.startsWith('//')) return '/'
+  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/'
   return value
+}
+
+async function completeLogin(code: string, state: string) {
+  const response = await fetch('/api/v1/user/oauth-callback', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, state })
+  })
+  const payload = (await response.json().catch(() => ({}))) as ApiResult<{ user?: User }>
+  if (!response.ok || !payload.data?.user?.username)
+    throw new Error(payload.error || 'Bangumi 授权失败')
+  return payload.data.user
 }
 
 function CallbackContent() {
   const router = useRouter()
   const search = useSearchParams()
   const { setAuth } = useAuth()
+  const pending = useRef<{ code: string; state: string; result: Promise<User> } | null>(null)
   const [message, setMessage] = useState('正在完成 Bangumi 授权…')
   const [failed, setFailed] = useState(false)
 
@@ -29,21 +45,17 @@ function CallbackContent() {
       return
     }
     let alive = true
-    void fetch('/api/v1/user/oauth-callback', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, state })
-    })
-      .then(async response => {
-        const payload = (await response.json().catch(() => ({}))) as ApiResult<{ user?: User }>
+    // Effect re-runs must subscribe to the same exchange, not consume the one-time code twice.
+    if (pending.current?.code !== code || pending.current.state !== state) {
+      pending.current = { code, state, result: completeLogin(code, state) }
+    }
+    void pending.current.result
+      .then(user => {
         if (!alive) return
-        if (!response.ok || !payload.data?.user)
-          throw new Error(payload.error || 'Bangumi 授权失败')
-        setAuth('', payload.data.user, 'bangumi')
+        setAuth('', user, 'bangumi')
         localStorage.removeItem('bangmio_oauth_flow')
         localStorage.removeItem('bangmio_oauth_redirect')
         router.replace(redirect)
-        router.refresh()
       })
       .catch(error => {
         if (!alive) return

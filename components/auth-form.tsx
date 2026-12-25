@@ -125,7 +125,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
       const bindToken = token || localStorage.getItem('bangmio_token') || ''
       const headers =
         flow === 'bind' && bindToken ? { Authorization: `Bearer ${bindToken}` } : undefined
-      const response = await fetch(endpoint, { headers })
+      const response = await fetch(endpoint, { headers, cache: 'no-store' })
       const payload = (await response.json().catch(() => ({}))) as ApiResult<
         string | { url?: string }
       >

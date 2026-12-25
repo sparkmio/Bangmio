@@ -35,8 +35,45 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount())
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  window.history.replaceState({}, '', '/')
   localStorage.clear()
+})
+
+it('does not migrate an old token or check the old session while OAuth is completing', async () => {
+  window.history.replaceState({}, '', '/login/callback?code=test&state=test')
+  localStorage.setItem('bangumi_token', 'old-token')
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  await render()
+  expect(fetch).not.toHaveBeenCalled()
+  expect(auth).toMatchObject({ ready: true, isAuthenticated: false })
+})
+
+it('retries one temporary outage with the same deadline and never trusts a local username', async () => {
+  const deadlines = vi.spyOn(AbortSignal, 'timeout')
+  localStorage.setItem('bangumi_user', JSON.stringify({ username: 'cached' }))
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ data: { username: 'verified' } }))
+  vi.stubGlobal('fetch', fetch)
+  await render()
+  expect(deadlines).toHaveBeenCalledWith(18000)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch.mock.calls[0][1].signal).toBe(fetch.mock.calls[1][1].signal)
+  expect(auth).toMatchObject({ ready: true, isAuthenticated: true, user: { username: 'verified' } })
+})
+
+it('keeps stored data, but does not sign in from it if verification stays unavailable', async () => {
+  localStorage.setItem('bangumi_user', JSON.stringify({ username: 'cached' }))
+  const fetch = vi.fn().mockImplementation(async () => new Response(null, { status: 503 }))
+  vi.stubGlobal('fetch', fetch)
+  await render()
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(auth).toMatchObject({ ready: true, isAuthenticated: false, user: null })
+  expect(localStorage.getItem('bangumi_user')).toContain('cached')
 })
 
 it('keeps the UI neutral until the cookie session check completes', async () => {

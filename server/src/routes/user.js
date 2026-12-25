@@ -2,10 +2,11 @@ import { parseHTML } from 'linkedom'
 import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { getClient } from '../services/bangumi.js'
+import { invalidBangumiToken, loadBangumiProfile } from '../services/bangumiProfile.js'
 import { BGM_OFFICIAL_OAUTH_BASE, exchangeBangumiOAuthCode } from '../services/oauth.js'
 import { fetchBangumiHTML, stripTags, unescapeHtml, parseNumber, fixUrl } from '../utils/http.js'
 import { getOAuthCredentials } from '../utils/oauthConfig.js'
-import { logError } from '../utils/logger.js'
+import { logError, logInfo } from '../utils/logger.js'
 import {
   clearBangumiAccessCookie,
   clearBangumiRefreshCookie,
@@ -19,6 +20,13 @@ import { parseBoundedInteger } from '../utils/validation.js'
 
 const app = new Hono()
 const OAUTH_STATE_COOKIE = 'bangmio_oauth_state'
+
+for (const path of ['/auth', '/oauth-url', '/oauth-callback', '/refresh-token', '/me', '/logout']) {
+  app.use(path, async (c, next) => {
+    c.header('Cache-Control', 'private, no-store')
+    await next()
+  })
+}
 
 function isChina(c) {
   return (c.env?.CF_IP_COUNTRY || '') === 'CN'
@@ -94,15 +102,15 @@ app.post('/auth', async c => {
   try {
     const token = String((await c.req.json()).token || '').trim()
     if (!token) return c.json({ data: null, error: '请输入 Access Token', code: 400 }, 400)
-    const client = getClient(token, isChina(c))
-    const user = await client.get('/v0/me')
+    const user = await loadBangumiProfile(token, isChina(c))
     setBangumiAccessCookie(c, token)
+    if (getBangumiRefreshToken(c)) clearBangumiRefreshCookie(c)
     return c.json({ data: { user, authenticated: true }, code: 200 })
   } catch (err) {
-    if (err.response?.status === 401 || err.response?.status === 403) {
+    if (invalidBangumiToken(err)) {
       return c.json({ data: null, error: 'Token 无效，请检查', code: 401 }, 401)
     }
-    return c.json({ data: null, error: '验证失败，请稍后重试', code: 502 }, 502)
+    return c.json({ data: null, error: 'Bangumi 资料服务暂时不可用，请稍后重试', code: 503 }, 503)
   }
 })
 
@@ -115,6 +123,7 @@ app.get('/oauth-url', c => {
 })
 
 app.post('/oauth-callback', async c => {
+  const startedAt = Date.now()
   let failurePhase = 'read_callback'
   try {
     const { code, state } = await c.req.json()
@@ -127,24 +136,25 @@ app.post('/oauth-callback', async c => {
     }
     failurePhase = 'exchange_code'
     const { appId, appSecret } = getOAuthCredentials(c.env, '/user/oauth-callback')
-    const { accessToken, refreshToken } = await exchangeBangumiOAuthCode({
+    const { accessToken, refreshToken, userId } = await exchangeBangumiOAuthCode({
       code,
       appId,
       appSecret,
       redirectUri: redirectUri(c)
     })
     failurePhase = 'load_profile'
-    const client = getClient(accessToken, isChina(c))
-    const user = await client.get('/v0/me')
+    const user = await loadBangumiProfile(accessToken, isChina(c), userId)
     failurePhase = 'set_session_cookies'
     setBangumiAccessCookie(c, accessToken)
-    setBangumiRefreshCookie(c, refreshToken)
+    if (refreshToken) setBangumiRefreshCookie(c, refreshToken)
+    else if (getBangumiRefreshToken(c)) clearBangumiRefreshCookie(c)
+    logInfo('Bangumi OAuth callback completed', { phase: 'complete', durationMs: Date.now() - startedAt })
     return c.json({ data: { user, authenticated: true } })
   } catch (err) {
     if (err?.code === 'provider_error') {
       logError('Bangumi OAuth token exchange failed', {
         status: err.providerStatus,
-        error: err.providerError
+        error: ['invalid_client', 'invalid_grant'].includes(err.providerError) ? err.providerError : 'provider_error'
       })
       if (err.providerError === 'invalid_client') {
         return c.json(
@@ -177,7 +187,8 @@ app.post('/oauth-callback', async c => {
       causeName: err?.cause?.name
     })
     if (failurePhase === 'load_profile') {
-      return c.json({ error: 'Bangumi 已完成授权，但读取用户资料失败，请稍后重试' }, 502)
+      if (invalidBangumiToken(err)) return c.json({ error: 'Bangumi 未接受当前令牌，请重新授权' }, 401)
+      return c.json({ error: 'Bangumi 暂时无法确认账号资料，请稍后重新发起登录' }, 503)
     }
     return c.json({ error: 'Bangumi OAuth 回调处理失败，请稍后重试' }, 500)
   }
@@ -189,7 +200,7 @@ app.post('/refresh-token', async c => {
     const refreshToken = String(body?.refreshToken || getBangumiRefreshToken(c) || '').trim()
     if (!refreshToken) return c.json({ error: '缺少 refresh token' }, 400)
     const { appId, appSecret } = getOAuthCredentials(c.env, '/user/refresh-token')
-    const { accessToken, refreshToken: returnedRefreshToken } = await exchangeBangumiOAuthCode({
+    const { accessToken, refreshToken: returnedRefreshToken, userId } = await exchangeBangumiOAuthCode({
       code: refreshToken,
       appId,
       appSecret,
@@ -198,13 +209,14 @@ app.post('/refresh-token', async c => {
     })
     const newRefreshToken = returnedRefreshToken || refreshToken
     if (!accessToken) return c.json({ error: '刷新 Token 失败' }, 400)
-    const client = getClient(accessToken, isChina(c))
-    const user = await client.get('/v0/me')
+    const user = await loadBangumiProfile(accessToken, isChina(c), userId)
     setBangumiAccessCookie(c, accessToken)
     setBangumiRefreshCookie(c, newRefreshToken)
     return c.json({ data: { user, authenticated: true } })
   } catch (err) {
-    return c.json({ error: '刷新失败，请重新登录' }, 500)
+    if (invalidBangumiToken(err) || err?.providerError === 'invalid_grant')
+      return c.json({ error: '登录过期，请重新登录' }, 401)
+    return c.json({ error: 'Bangumi 暂时无法刷新登录状态，请稍后重试' }, 503)
   }
 })
 
@@ -212,11 +224,11 @@ app.get('/me', async c => {
   try {
     const token = getBangumiAccessToken(c)
     if (!token) return c.json({ error: '未登录' }, 401)
-    const client = getClient(token, isChina(c))
-    const user = await client.get('/v0/me')
+    const user = await loadBangumiProfile(token, isChina(c))
     return c.json({ data: user })
   } catch (err) {
-    return c.json({ error: '登录过期' }, 401)
+    if (invalidBangumiToken(err)) return c.json({ error: '登录过期' }, 401)
+    return c.json({ error: 'Bangumi 资料服务暂时不可用，请稍后重试' }, 503)
   }
 })
 

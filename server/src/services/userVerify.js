@@ -4,11 +4,11 @@
  * Bangumi 直登用户没有 Bangmio JWT，后端只能拿到 { token, username } 两个值，
  * 恶意用户可伪造 X-Bangumi-Username 头读取他人收藏。
  *
- * 策略：首次请求调用 Bangumi /v0/me 验证 token 归属的 username 与头一致，
+ * 策略：首次请求通过 Bangumi 官方接口验证 token 归属的 username 与头一致，
  * 结果按 token 指纹、username 和地区缓存 10 分钟（内存级）。
  * 上游异常时 fail-closed，避免验证服务不可用时放行伪造身份。
  */
-import { getClient } from './bangumi.js'
+import { loadBangumiProfile } from './bangumiProfile.js'
 import { logError } from '../utils/logger.js'
 import { bufferToHex } from '../utils/crypto.js'
 
@@ -39,20 +39,19 @@ export async function verifyBangumiUsername(token, username, isChina = false) {
   if (expiresAt && expiresAt > now) return true
 
   try {
-    const client = getClient(token, isChina)
-    const me = await client.get('/v0/me')
-    const match =
-      me && (me.username === username || me.nickname === username || String(me.id) === username)
+    const me = await loadBangumiProfile(token, isChina)
+    // 昵称可重复且可随意修改，不能作为收藏归属证明。
+    const match = me.username === username || String(me.id) === username
     if (match) {
       verifiedStore.set(key, now + USERNAME_VERIFY_TTL)
       return true
     }
-    logError('Bangumi 直登 username 与 token 不匹配', { username })
+    logError('Bangumi 直登 username 与 token 不匹配')
     return false
   } catch (error) {
     logError('Bangumi 直登身份验证失败', {
-      username,
-      reason: error instanceof Error ? error.message : 'unknown'
+      errorName: error?.name,
+      upstreamStatus: error?.response?.status
     })
     return false
   }
