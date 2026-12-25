@@ -3,6 +3,7 @@ import { parseHTML } from 'linkedom'
 import { createCache } from '../utils/cache.js'
 import { fetchHTML, stripTags } from '../utils/http.js'
 import { sanitizeExternalDocument } from '../utils/sanitizeHtml.js'
+import { withUpstreamCircuit } from '../utils/upstreamCircuit.js'
 
 const app = new Hono()
 const cache = createCache(30 * 60 * 1000)
@@ -103,12 +104,17 @@ async function wikipediaApi(params) {
   Object.entries({ format: 'json', origin: '*', ...params }).forEach(([key, value]) => {
     if (value != null) url.searchParams.set(key, String(value))
   })
-  const text = await fetchHTML(url.toString(), {
-    timeout: 9000,
-    retries: 0,
-    headers: { Accept: 'application/json' }
+  return withUpstreamCircuit(url, async () => {
+    const text = await fetchHTML(url.toString(), {
+      timeout: 4000,
+      quiet: true,
+      headers: { Accept: 'application/json' }
+    })
+    const data = JSON.parse(text)
+    if (data?.error?.code === 'maxlag' || data?.error?.code === 'ratelimited')
+      throw Object.assign(new Error('Wikipedia unavailable'), { status: 503 })
+    return data
   })
-  return JSON.parse(text)
 }
 
 app.get('/search', async c => {

@@ -26,7 +26,7 @@ export async function apiFetch<T>(
   const response = await fetch(apiUrl(path), {
     ...init,
     headers,
-    credentials: 'include',
+    credentials: init.credentials ?? 'include',
     signal: init.signal
       ? AbortSignal.any([init.signal, AbortSignal.timeout(25000)])
       : AbortSignal.timeout(25000),

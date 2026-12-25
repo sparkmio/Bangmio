@@ -4,6 +4,7 @@ import { createCache } from '../utils/cache.js'
 import { fetchWithTimeout, SCRAPE_UA } from '../utils/http.js'
 import { CACHE_TTL_BILIBILI } from '../config.js'
 import { parsePositiveId } from '../utils/validation.js'
+import { withUpstreamCircuit } from '../utils/upstreamCircuit.js'
 
 const app = new Hono()
 
@@ -37,10 +38,13 @@ function stripTags(s) {
 async function searchBilibiliBangumi(name) {
   if (!name) return null
   const url = `https://api.bilibili.com/x/web-interface/search/type?search_type=media_bangumi&keyword=${encodeURIComponent(name)}`
-  const res = await fetchWithTimeout(url, { headers: BILIBILI_HEADERS }, 9000)
-  if (!res.ok) return null
-  const json = await res.json()
-  if (json.code !== 0) return null
+  const json = await withUpstreamCircuit(url, async () => {
+    const res = await fetchWithTimeout(url, { headers: BILIBILI_HEADERS }, 3000)
+    if (!res.ok) throw Object.assign(new Error('Bilibili search unavailable'), { status: res.status })
+    const data = await res.json()
+    if (data.code !== 0) throw Object.assign(new Error('Bilibili search rejected'), { status: 503 })
+    return data
+  })
   const result = json.data?.result?.[0]
   if (!result) return null
   return {
@@ -72,11 +76,12 @@ app.get('/by-name', async c => {
     if (!name) return c.json({ data: null })
     const cacheKey = `bilibili_name_${name}`
     const cached = cache.get(cacheKey)
-    if (cached) return c.json({ data: cached })
+    if (cached) return c.json(cached)
 
     const match = await searchBilibiliBangumi(name)
-    cache.set(cacheKey, match || null)
-    return c.json({ data: match || null })
+    const payload = { data: match }
+    cache.set(cacheKey, payload)
+    return c.json(payload)
   } catch {
     return c.json({ data: null })
   }
@@ -89,13 +94,14 @@ app.get('/:id', async c => {
     const cn = isChina(c)
     const cacheKey = `bilibili_${subjectId}_${cn}`
     const cached = cache.get(cacheKey)
-    if (cached) return c.json({ data: cached })
+    if (cached) return c.json(cached)
 
     const detail = await bangumiService.getAnimeDetail(subjectId, { isChina: cn })
     if (!detail) return c.json({ data: null })
     const match = await findBilibiliMatch(detail)
-    cache.set(cacheKey, match || null)
-    return c.json({ data: match || null })
+    const payload = { data: match }
+    cache.set(cacheKey, payload)
+    return c.json(payload)
   } catch {
     return c.json({ data: null })
   }

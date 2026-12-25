@@ -5,11 +5,27 @@
  */
 
 import { logError } from '../utils/logger.js'
+import { fetchWithTimeout, SCRAPE_UA } from '../utils/http.js'
+import { withUpstreamCircuit } from '../utils/upstreamCircuit.js'
 
 const NETEASE_BASE = 'https://music.163.com'
 
-const NETEASE_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+function readNetEase(url, timeout) {
+  return withUpstreamCircuit(url, async () => {
+    const res = await fetchWithTimeout(url, {
+      headers: {
+        'User-Agent': SCRAPE_UA,
+        Referer: `${NETEASE_BASE}/`,
+        Accept: 'application/json, text/plain, */*',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
+      }
+    }, timeout)
+    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status })
+    const json = await res.json()
+    if (json.code !== 200) throw Object.assign(new Error('网易云暂不可用'), { status: 503 })
+    return json
+  })
+}
 
 /**
  * 从网易云搜索结果中规范化曲目信息。
@@ -50,44 +66,8 @@ async function searchNetEaseOnce(keyword, limit = 10) {
 
   const url = `${NETEASE_BASE}/api/search/get/web?${params.toString()}`
 
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 8000)
-
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': NETEASE_UA,
-        Referer: `${NETEASE_BASE}/`,
-        Accept: 'application/json, text/plain, */*',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
-      }
-    })
-
-    clearTimeout(timer)
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`)
-    }
-
-    const text = await res.text()
-    let json
-    try {
-      json = JSON.parse(text)
-    } catch {
-      throw new Error('响应不是有效 JSON')
-    }
-
-    if (json.code !== 200) {
-      throw new Error(`网易云返回 code=${json.code}`)
-    }
-
-    const songs = json.result?.songs || []
-    return songs.map(normalizeSong)
-  } catch (e) {
-    clearTimeout(timer)
-    throw e
-  }
+  const json = await readNetEase(url, 3500)
+  return (json.result?.songs || []).map(normalizeSong)
 }
 
 /**
@@ -101,25 +81,8 @@ async function enrichSongsWithCovers(songs) {
   const ids = songs.map(s => s.id).join(',')
   const url = `${NETEASE_BASE}/api/song/detail?ids=[${ids}]`
 
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 8000)
-
   try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': NETEASE_UA,
-        Referer: `${NETEASE_BASE}/`,
-        Accept: 'application/json, text/plain, */*',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
-      }
-    })
-
-    clearTimeout(timer)
-
-    if (!res.ok) return songs
-
-    const json = await res.json()
+    const json = await readNetEase(url, 2000)
     const details = json.songs || []
     const coverMap = new Map()
     for (const d of details) {
@@ -132,7 +95,6 @@ async function enrichSongsWithCovers(songs) {
       cover: coverMap.get(s.id) || s.cover
     }))
   } catch {
-    clearTimeout(timer)
     return songs
   }
 }
@@ -157,7 +119,7 @@ export async function searchNetEase(keyword, limit = 10) {
       return await enrichSongsWithCovers(results)
     }
   } catch (e) {
-    logError('网易云搜索失败', { keyword: q, error: String(e) })
+    if (e?.name !== 'CircuitOpenError') logError('网易云搜索失败', { error: String(e) })
   }
 
   return []

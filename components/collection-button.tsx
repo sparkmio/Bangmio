@@ -5,6 +5,7 @@ import { collectionOptions } from '@/lib/collection-options'
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import type { Collection } from '@/lib/types'
+import { apiFetch } from '@/lib/api'
 import { useAuth } from './auth-provider'
 
 export function collectionStatusValue(collection?: Partial<Collection> | null) {
@@ -192,6 +193,7 @@ function CollectionEditorState({
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [progressError, setProgressError] = useState('')
+  const [fallbackEpisodeTotal, setFallbackEpisodeTotal] = useState(0)
 
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -253,7 +255,22 @@ function CollectionEditorState({
     setRating(current => Math.min(10, Math.max(0, current + delta)))
   }
 
-  const rawTotal = Number(totalEpisodes || episodes.length || 0)
+  const watching = collectionStatusValue(collection) === 3
+  const knownTotal = Number(totalEpisodes || episodes.length || 0)
+  useEffect(() => {
+    if (!isAuthenticated || !watching || knownTotal > 0) return
+    const controller = new AbortController()
+    void apiFetch<unknown[]>(`/anime/${animeId}/episodes?offset=0&limit=100`, {
+      signal: controller.signal,
+      credentials: 'omit'
+    })
+      .then(result => {
+        if (!controller.signal.aborted) setFallbackEpisodeTotal(result.total || 0)
+      })
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [animeId, isAuthenticated, watching, knownTotal])
+  const rawTotal = knownTotal || fallbackEpisodeTotal
   const episodeTotal = Number.isSafeInteger(rawTotal) && rawTotal > 0 ? rawTotal : 0
   const [progressPage, setProgressPage] = useState(0)
   const pageSize = 100
@@ -266,7 +283,6 @@ function CollectionEditorState({
   useEffect(() => {
     setProgressPage(Math.max(0, Math.floor((episode - 1) / pageSize)))
   }, [animeId, episode])
-  const watching = collectionStatusValue(collection) === 3
   const progressPercent = episodeTotal
     ? Math.min(100, Math.max(0, Math.round((episode / episodeTotal) * 100)))
     : 0

@@ -20,14 +20,6 @@ import {
 import { animeDetailRetryKey } from '@/lib/anime-detail-recovery'
 import type { ApiResult, ImageSet, Subject } from '@/lib/types'
 
-type Episode = {
-  id?: number
-  sort?: number
-  name?: string
-  name_cn?: string
-  airdate?: string
-  duration?: string
-}
 type Credit = {
   id?: number
   name?: string
@@ -42,17 +34,56 @@ type Credit = {
 type InfoboxItem = { key?: string; value?: unknown }
 type Props = {
   subject: Subject
-  relations: Subject[]
-  characters: Credit[]
-  persons: Credit[]
-  episodes: Episode[]
   staleData?: boolean
-  episodeTotal?: number
-  episodesFailed?: boolean
-  failedSections?: Array<'characters' | 'staff' | 'relations'>
   infobox: InfoboxItem[]
   /** 由 URL ?tab= 决定、在 Dock 里切换的当前板块 */
   initialTab?: TabKey
+}
+
+function DetailList<T>({
+  path,
+  label,
+  showWhileLoading = false,
+  children
+}: {
+  path: string
+  label: string
+  showWhileLoading?: boolean
+  children: (items: T[]) => ReactNode
+}) {
+  const [items, setItems] = useState<T[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void requestApi<T[]>(path, { signal: controller.signal, credentials: 'omit' })
+      .then(response => {
+        if (!Array.isArray(response.data)) throw new Error('Invalid detail list')
+        if (!controller.signal.aborted) setItems(response.data)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true)
+      })
+    return () => controller.abort()
+  }, [path, attempt])
+
+  return (
+    <>
+      {failed ? (
+        <DataUnavailable
+          label={label}
+          retry={() => {
+            setFailed(false)
+            setAttempt(value => value + 1)
+          }}
+        />
+      ) : !items ? (
+        <p role="status">正在加载{label}…</p>
+      ) : null}
+      {items || showWhileLoading ? children(items || []) : null}
+    </>
+  )
 }
 type TabKey = DetailTabKey
 type DoubanData = {
@@ -487,14 +518,18 @@ function OtherRatingsPanel({ subject }: { subject: Subject }) {
                     <h3 className="font-semibold truncate">{provider.name}</h3>
                     <p className="text-xs text-base-content/50">
                       {loading
-                        ? provider.id ? '正在获取评分…' : '正在检索条目…'
+                        ? provider.id
+                          ? '正在获取评分…'
+                          : '正在检索条目…'
                         : provider.rating?.score != null
                           ? provider.rating.votes == null
                             ? '平台用户评分'
                             : `${provider.rating.votes.toLocaleString()} 人评分`
                           : failedSources[provider.key]
                             ? '站内评分不可用，请前往原站'
-                            : provider.id ? '暂无评分' : '未找到匹配条目'}
+                            : provider.id
+                              ? '暂无评分'
+                              : '未找到匹配条目'}
                     </p>
                   </div>
                 </div>
@@ -1026,14 +1061,7 @@ function WikiPanel({ subject, infobox }: { subject: Subject; infobox: InfoboxIte
 
 export function AnimeDetail({
   subject,
-  relations,
-  characters,
-  persons,
-  episodes,
   staleData = false,
-  episodeTotal = episodes.length,
-  episodesFailed = false,
-  failedSections = [],
   infobox,
   initialTab = 'overview'
 }: Props) {
@@ -1073,8 +1101,7 @@ export function AnimeDetail({
           : subject.type === 4
             ? '游戏'
             : '条目'
-  const musicRelations = useMemo(() => relations.filter(item => item.type === 3), [relations])
-  const nonMusicRelations = useMemo(() => relations.filter(item => item.type !== 3), [relations])
+  const detailPath = `/anime/${subject.id}`
   const infoboxItems = importantInfobox(infobox)
   const primaryMeta = [
     ['类型', typeLabel],
@@ -1138,8 +1165,7 @@ export function AnimeDetail({
               <CollectionEditor
                 animeId={subject.id}
                 subjectType={subject.type}
-                episodes={episodes}
-                totalEpisodes={subject.eps || subject.eps_count || episodes.length}
+                totalEpisodes={subject.eps || subject.eps_count}
               />
             </div>
           ) : null}
@@ -1148,7 +1174,7 @@ export function AnimeDetail({
 
       {/* 板块栏已经移到 Dock（返回 + 各板块），这里不再重复渲染 */}
       <div
-        key={activeTab}
+        key={`${subject.id}:${activeTab}`}
         data-detail-tab={activeTab}
         className="bm-detail-tab-panel max-w-5xl mx-auto px-4 md:px-8 py-6"
       >
@@ -1208,53 +1234,47 @@ export function AnimeDetail({
             </section>
           </div>
         ) : activeTab === 'episodes' ? (
-          <EpisodeList
-            key={subject.id}
-            subjectId={subject.id}
-            initialEpisodes={episodes}
-            initialTotal={episodeTotal}
-            initialFailed={episodesFailed}
-          />
+          <EpisodeList subjectId={subject.id} />
         ) : activeTab === 'characters' ? (
           <section>
             <SectionTitle>角色</SectionTitle>
-            <>
-              {failedSections.includes('characters') ? (
-                <DataUnavailable label="角色" />
-              ) : (
-                <Credits items={characters} kind="character" />
-              )}
-            </>
+            <DetailList<Credit> path={`${detailPath}/characters`} label="角色">
+              {items => <Credits items={items} kind="character" />}
+            </DetailList>
           </section>
         ) : activeTab === 'staff' ? (
           <section>
             <SectionTitle>制作人员</SectionTitle>
-            <>
-              {failedSections.includes('staff') ? (
-                <DataUnavailable label="制作人员" />
-              ) : (
-                <Credits items={persons} kind="person" />
-              )}
-            </>
+            <DetailList<Credit> path={`${detailPath}/persons`} label="制作人员">
+              {items => <Credits items={items} kind="person" />}
+            </DetailList>
           </section>
         ) : activeTab === 'relations' ? (
           <section>
             <SectionTitle>关联条目</SectionTitle>
-            {failedSections.includes('relations') ? (
-              <DataUnavailable label="关联条目" />
-            ) : nonMusicRelations.length ? (
-              <AnimeGrid subjects={nonMusicRelations} empty="暂无关联条目" />
-            ) : (
-              <Empty>暂无关联条目</Empty>
-            )}
+            <DetailList<Subject> path={`${detailPath}/relations`} label="关联条目">
+              {items => (
+                <AnimeGrid subjects={items.filter(item => item.type !== 3)} empty="暂无关联条目" />
+              )}
+            </DetailList>
           </section>
         ) : activeTab === 'douban' ? (
           <OtherRatingsPanel subject={subject} />
         ) : activeTab === 'music' ? (
           <section>
             <SectionTitle>相关音乐</SectionTitle>
-            {failedSections.includes('relations') ? <DataUnavailable label="关联音乐资料" /> : null}
-            <MusicPanel subject={subject} musicRelations={musicRelations} />
+            <DetailList<Subject>
+              path={`${detailPath}/relations`}
+              label="关联音乐资料"
+              showWhileLoading
+            >
+              {items => (
+                <MusicPanel
+                  subject={subject}
+                  musicRelations={items.filter(item => item.type === 3)}
+                />
+              )}
+            </DetailList>
           </section>
         ) : activeTab === 'streaming' ? (
           <section>

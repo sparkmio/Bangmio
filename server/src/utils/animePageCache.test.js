@@ -27,6 +27,17 @@ it('only reuses anonymous HTML on the canonical detail route', async () => {
   expect(hit.headers.get('X-Bangmio-Cache')).toBe('HIT')
   expect(hit.headers.get('Cache-Control')).toBe('private, no-store')
   expect(await hit.text()).toContain('K-ON!')
+  for (const username of ['first', 'second']) {
+    const privateResponse = await serveCachedAnime(
+      request('', { cookie: `bangumi_access_token=${username}` }),
+      ctx,
+      () => new Response(username),
+      cache
+    )
+    expect(privateResponse.headers.get('X-Bangmio-Cache')).toBeNull()
+    expect(await privateResponse.text()).toBe(username)
+  }
+  expect(await (await fetch(request())).text()).not.toMatch(/first|second/)
   for (const req of [request('?tab=wiki'), request('', { cookie: 'session=fixture' }),
     request('', { authorization: 'Bearer fixture' }), request('', { rsc: '1' })]) {
     expect((await fetch(req)).headers.get('X-Bangmio-Cache')).toBeNull()

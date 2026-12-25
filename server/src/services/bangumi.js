@@ -116,7 +116,7 @@ async function bgmRequest(
         if (!res.ok) throw apiError(res.status, data, undefined, base)
         return rewriteImageUrls(data)
       }
-      return await (isProfile ? request() : withUpstreamCircuit(url, request))
+      return await (canRetry ? withUpstreamCircuit(url, request) : request())
     } catch (error) {
       if (!canRetry || (error?.response?.status < 500 && error?.response?.status !== 429)) throw error
       lastError = error

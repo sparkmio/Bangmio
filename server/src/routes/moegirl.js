@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { parseHTML } from 'linkedom'
 import { createCache } from '../utils/cache.js'
-import { fetchHTMLMulti } from '../utils/http.js'
+import { fetchHTMLMulti, fetchWithTimeout } from '../utils/http.js'
+import { withUpstreamCircuit } from '../utils/upstreamCircuit.js'
 import { sanitizeExternalDocument } from '../utils/sanitizeHtml.js'
 import { edgeCacheGet, edgeCachePut } from '../utils/edgeCache.js'
 import { getMoegirlSummary } from '../services/moegirl.js'
@@ -139,24 +140,17 @@ function getMoegirlBase() {
 
 async function fetchMoegirlJSON(apiBase, params) {
   const url = `${apiBase}?${params}`
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 6000)
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
+  return withUpstreamCircuit(url, async () => {
+    const res = await fetchWithTimeout(url, {
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Bangmio/1.0',
         Accept: 'application/json'
       }
-    })
-    if (!res.ok) return null
-    return await res.json()
-  } catch {
-    return null
-  } finally {
-    clearTimeout(timer)
-  }
+    }, 3500)
+    if (!res.ok) throw Object.assign(new Error('Moegirl API unavailable'), { status: res.status })
+    return res.json()
+  })
 }
 
 function parseSearchResults(json) {
@@ -187,7 +181,7 @@ app.get('/search', async c => {
     const apiBase = getMoegirlApi()
     const params = `action=opensearch&search=${encodeURIComponent(q)}&limit=5&format=json`
     const json = await fetchMoegirlJSON(apiBase, params)
-    let results = parseSearchResults(json)
+    const results = parseSearchResults(json)
 
     // 搜索只返回候选项；正文由 summary/page 独立请求。避免一次搜索串行抓取 HTML，
     // 使所有条目都被完整页面请求拖到超时。
@@ -311,9 +305,10 @@ app.get('/page/:name', async c => {
 
   try {
     const { html, url } = await fetchHTMLMulti(candidates, {
-      timeout: 9000,
-      overallTimeout: 10000,
+      timeout: 4000,
+      overallTimeout: 4500,
       retries: 0,
+      circuit: true,
       headers: {
         Referer: 'https://zh.moegirl.org.cn/',
         'Cache-Control': 'no-cache'

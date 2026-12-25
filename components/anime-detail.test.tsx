@@ -27,16 +27,13 @@ let root: Root
 
 const props = {
   subject: { id: 99, type: 2, name: 'Original title', name_cn: '中文标题', eps: 12 },
-  relations: [],
-  characters: [],
-  persons: [],
-  episodes: [],
   infobox: []
 }
 
 beforeEach(() => {
   useSearchParams.mockReturnValue(null)
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ data: [] })))
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -57,6 +54,7 @@ describe('anime detail collection placement', () => {
     const editor = container.querySelector('.test-collection-editor')!
     expect(hero.contains(editor)).toBe(true)
     expect(container.querySelectorAll('.test-collection-editor')).toHaveLength(1)
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('switches directly between the banner and overview on tab navigation', async () => {
@@ -77,6 +75,10 @@ describe('anime detail collection placement', () => {
     useSearchParams.mockReturnValue(new URLSearchParams('tab=characters'))
     await act(async () => root.render(<AnimeDetail {...props} />))
     expect(container.querySelector('[data-detail-tab="characters"]')).not.toBeNull()
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/v1/anime/99/characters',
+      expect.objectContaining({ credentials: 'omit' })
+    )
     expect(editor?.closest('[hidden]')).not.toBeNull()
     useSearchParams.mockReturnValue(new URLSearchParams('tab=overview'))
     await act(async () => root.render(<AnimeDetail {...props} />))

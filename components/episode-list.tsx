@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { formatEpisodeDuration } from '@/lib/collection-options'
+import { apiFetch } from '@/lib/api'
 export type Episode = {
   id?: number
   sort?: number
@@ -12,34 +13,23 @@ export type Episode = {
 }
 const limit = 100
 
-export function EpisodeList({
-  subjectId,
-  initialEpisodes,
-  initialTotal,
-  initialFailed = false
-}: {
-  subjectId: number
-  initialEpisodes: Episode[]
-  initialTotal: number
-  initialFailed?: boolean
-}) {
+export function EpisodeList({ subjectId }: { subjectId: number }) {
   const [offset, setOffset] = useState(0)
-  const [episodes, setEpisodes] = useState(initialEpisodes)
-  const [total, setTotal] = useState(initialTotal)
-  const [error, setError] = useState(initialFailed ? '章节加载失败，请重试' : '')
-  const [loading, setLoading] = useState(false)
+  const [episodes, setEpisodes] = useState<Episode[]>([])
+  const [total, setTotal] = useState(0)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
-    if (offset === 0 && retry === 0) return
     const controller = new AbortController()
     setLoading(true)
     setError('')
-    void fetch(`/api/v1/anime/${subjectId}/episodes?offset=${offset}&limit=${limit}`, {
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25000)])
+    void apiFetch<Episode[]>(`/anime/${subjectId}/episodes?offset=${offset}&limit=${limit}`, {
+      signal: controller.signal,
+      credentials: 'omit'
     })
-      .then(async response => {
-        const payload = await response.json()
-        if (!response.ok || !Array.isArray(payload.data)) throw new Error('章节加载失败')
+      .then(payload => {
+        if (!Array.isArray(payload.data)) throw new Error('章节加载失败')
         if (controller.signal.aborted) return
         setEpisodes(payload.data)
         setTotal(Number(payload.total || 0))
@@ -53,15 +43,6 @@ export function EpisodeList({
     return () => controller.abort()
   }, [offset, retry, subjectId])
 
-  const go = (next: number) => {
-    if (next === 0) {
-      setEpisodes(initialEpisodes)
-      setTotal(initialTotal)
-      setError(initialFailed ? '章节加载失败，请重试' : '')
-      setLoading(false)
-    }
-    setOffset(next)
-  }
   return (
     <section aria-label="章节列表">
       <h2 className="text-lg font-semibold mb-3">章节</h2>
@@ -103,7 +84,7 @@ export function EpisodeList({
             type="button"
             className="btn btn-sm"
             disabled={offset === 0 || loading}
-            onClick={() => go(Math.max(0, offset - limit))}
+            onClick={() => setOffset(Math.max(0, offset - limit))}
           >
             上一页章节
           </button>
@@ -114,7 +95,7 @@ export function EpisodeList({
             type="button"
             className="btn btn-sm"
             disabled={offset + limit >= total || loading}
-            onClick={() => go(offset + limit)}
+            onClick={() => setOffset(offset + limit)}
           >
             下一页章节
           </button>

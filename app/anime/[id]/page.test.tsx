@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('NEXT_NOT_FOUND')
@@ -8,13 +8,10 @@ vi.mock('@/lib/api', () => ({
   displayName: () => 'fixture',
   imageUrl: () => ''
 }))
-vi.mock('@/lib/api-server', () => ({ apiFetchServer: vi.fn(), safeApiFetchServer: vi.fn() }))
+vi.mock('@/lib/api-server', () => ({ apiFetchServer: vi.fn() }))
 vi.mock('@/components/anime-detail', () => ({ AnimeDetail: () => null }))
-import { apiFetchServer, safeApiFetchServer } from '@/lib/api-server'
+import { apiFetchServer } from '@/lib/api-server'
 import Page from './page'
-beforeEach(() => {
-  vi.mocked(safeApiFetchServer).mockResolvedValue({ data: [] })
-})
 afterEach(() => vi.resetAllMocks())
 describe('detail failure boundaries', () => {
   it('uses not found only for upstream 404', async () => {
@@ -33,10 +30,10 @@ describe('detail failure boundaries', () => {
     await expect(Page({ params: Promise.resolve({ id: 'abc' }) })).rejects.toThrow('NEXT_NOT_FOUND')
     expect(apiFetchServer).not.toHaveBeenCalled()
   })
-  it('keeps supplementary chapter failure explicit', async () => {
+  it('renders a cacheable overview with a single data read', async () => {
     vi.mocked(apiFetchServer).mockResolvedValue({ data: { id: 42, name: 'fixture' } })
-    vi.mocked(safeApiFetchServer).mockResolvedValue(null)
     const result = await Page({ params: Promise.resolve({ id: '42' }) })
-    expect(result.props.children.props.episodesFailed).toBe(true)
+    expect(result.props['data-bangmio-degraded']).toBe(false)
+    expect(apiFetchServer).toHaveBeenCalledExactlyOnceWith('/anime/42')
   })
 })

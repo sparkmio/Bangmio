@@ -3783,7 +3783,7 @@ async function fetchHTML(url, { timeout = 12e3, headers: headers2 = {}, signal, 
     throw e;
   }
 }
-async function fetchHTMLMulti(urls, { timeout = 8e3, overallTimeout = 18e3, retries = 1, headers: headers2 = {} } = {}) {
+async function fetchHTMLMulti(urls, { timeout = 8e3, overallTimeout = 18e3, retries = 1, headers: headers2 = {}, circuit = false } = {}) {
   if (!urls || urls.length === 0) {
     throw new Error("All sources failed");
   }
@@ -3794,17 +3794,15 @@ async function fetchHTMLMulti(urls, { timeout = 8e3, overallTimeout = 18e3, retr
     for (let i = 0; i <= retries; i++) {
       controller.signal.throwIfAborted();
       try {
-        const html = await fetchHTML(url, {
-          timeout,
-          headers: headers2,
-          signal: controller.signal,
-          quiet: true
-        });
-        if (html) return { html, url };
-        throw new Error("Empty HTML response");
+        const read = async () => {
+          const html = await fetchHTML(url, { timeout, headers: headers2, signal: controller.signal, quiet: true });
+          if (!html) throw new Error("Empty HTML response");
+          return { html, url };
+        };
+        return await (circuit ? withUpstreamCircuit(url, read) : read());
       } catch (error) {
         if (controller.signal.aborted) throw error;
-        if (i === retries) {
+        if (i === retries || error?.name === "CircuitOpenError") {
           failures.push({ url, error });
           throw error;
         }
@@ -4619,7 +4617,7 @@ async function bgmRequest(method, path, { token, body, params, isChina: isChina7
         if (!res.ok) throw apiError(res.status, data, void 0, base);
         return rewriteImageUrls(data);
       };
-      return await (isProfile ? request() : withUpstreamCircuit(url, request));
+      return await (canRetry ? withUpstreamCircuit(url, request) : request());
     } catch (error) {
       if (!canRetry || error?.response?.status < 500 && error?.response?.status !== 429) throw error;
       lastError = error;
@@ -18409,10 +18407,13 @@ function stripTags2(s) {
 async function searchBilibiliBangumi(name) {
   if (!name) return null;
   const url = `https://api.bilibili.com/x/web-interface/search/type?search_type=media_bangumi&keyword=${encodeURIComponent(name)}`;
-  const res = await fetchWithTimeout(url, { headers: BILIBILI_HEADERS }, 9e3);
-  if (!res.ok) return null;
-  const json = await res.json();
-  if (json.code !== 0) return null;
+  const json = await withUpstreamCircuit(url, async () => {
+    const res = await fetchWithTimeout(url, { headers: BILIBILI_HEADERS }, 3e3);
+    if (!res.ok) throw Object.assign(new Error("Bilibili search unavailable"), { status: res.status });
+    const data = await res.json();
+    if (data.code !== 0) throw Object.assign(new Error("Bilibili search rejected"), { status: 503 });
+    return data;
+  });
   const result = json.data?.result?.[0];
   if (!result) return null;
   return {
@@ -18442,10 +18443,11 @@ app7.get("/by-name", async (c) => {
     if (!name) return c.json({ data: null });
     const cacheKey2 = `bilibili_name_${name}`;
     const cached = cache3.get(cacheKey2);
-    if (cached) return c.json({ data: cached });
+    if (cached) return c.json(cached);
     const match2 = await searchBilibiliBangumi(name);
-    cache3.set(cacheKey2, match2 || null);
-    return c.json({ data: match2 || null });
+    const payload = { data: match2 };
+    cache3.set(cacheKey2, payload);
+    return c.json(payload);
   } catch {
     return c.json({ data: null });
   }
@@ -18457,12 +18459,13 @@ app7.get("/:id", async (c) => {
     const cn = isChina6(c);
     const cacheKey2 = `bilibili_${subjectId}_${cn}`;
     const cached = cache3.get(cacheKey2);
-    if (cached) return c.json({ data: cached });
+    if (cached) return c.json(cached);
     const detail = await getAnimeDetail(subjectId, { isChina: cn });
     if (!detail) return c.json({ data: null });
     const match2 = await findBilibiliMatch(detail);
-    cache3.set(cacheKey2, match2 || null);
-    return c.json({ data: match2 || null });
+    const payload = { data: match2 };
+    cache3.set(cacheKey2, payload);
+    return c.json(payload);
   } catch {
     return c.json({ data: null });
   }
@@ -18481,59 +18484,45 @@ function collapseSpace2(s) {
   return (s || "").replace(/\s+/g, " ").trim();
 }
 async function fetchApiExtract(name, base) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5e3);
-  try {
-    const params = new URLSearchParams({
-      action: "query",
-      prop: "extracts",
-      exintro: "1",
-      explaintext: "1",
-      redirects: "1",
-      format: "json",
-      titles: name
-    });
-    const response = await fetch(`${base}/api.php?${params.toString()}`, {
-      signal: controller.signal,
+  const params = new URLSearchParams({
+    action: "query",
+    prop: "extracts",
+    exintro: "1",
+    explaintext: "1",
+    redirects: "1",
+    format: "json",
+    titles: name
+  });
+  const url = `${base}/api.php?${params}`;
+  return withUpstreamCircuit(url, async () => {
+    const response = await fetchWithTimeout(url, {
       headers: {
         Accept: "application/json",
         "User-Agent": "Bangmio/1.0 (summary request)"
       }
-    });
-    if (!response.ok) return null;
+    }, 3e3);
+    if (!response.ok) throw Object.assign(new Error("Moegirl API unavailable"), { status: response.status });
     const data = await response.json();
     const page = Object.values(data?.query?.pages || {})[0];
     const extract = collapseSpace2(page?.extract || "");
     return extract ? { title: page?.title || name, extract } : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  });
 }
 async function getMoegirlSummary(name, base = DEFAULT_BASE) {
   const encoded = encodeURIComponent(name);
   const result = { title: name, extract: "", url: `${base}/${encoded}` };
-  const apiResult = await fetchApiExtract(name, base);
+  const apiResult = await fetchApiExtract(name, base).catch(() => null);
   if (apiResult) {
     result.title = apiResult.title;
     result.extract = apiResult.extract;
     return result;
   }
-  const candidates = [`${base}/${encoded}?useskin=vector`, `${base}/${encoded}`];
-  let html = "";
-  for (const url of candidates) {
-    try {
-      html = await fetchHTML(url, {
-        headers: {
-          Referer: `${base}/`,
-          "Accept-Language": "zh-CN,zh;q=0.9"
-        }
-      });
-      if (html && html.length >= 500) break;
-    } catch {
-    }
-  }
+  const url = `${result.url}?useskin=vector`;
+  const html = await withUpstreamCircuit(url, () => fetchHTML(url, {
+    timeout: 3e3,
+    quiet: true,
+    headers: { Referer: `${base}/` }
+  })).catch(() => "");
   if (!html || html.length < 500) return result;
   try {
     const { document } = parseHTML(html);
@@ -18653,23 +18642,16 @@ function getMoegirlBase() {
 }
 async function fetchMoegirlJSON(apiBase, params) {
   const url = `${apiBase}?${params}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6e3);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
+  return withUpstreamCircuit(url, async () => {
+    const res = await fetchWithTimeout(url, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Bangmio/1.0",
         Accept: "application/json"
       }
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+    }, 3500);
+    if (!res.ok) throw Object.assign(new Error("Moegirl API unavailable"), { status: res.status });
+    return res.json();
+  });
 }
 function parseSearchResults(json) {
   const results = [];
@@ -18697,7 +18679,7 @@ app8.get("/search", async (c) => {
     const apiBase = getMoegirlApi();
     const params = `action=opensearch&search=${encodeURIComponent(q)}&limit=5&format=json`;
     const json = await fetchMoegirlJSON(apiBase, params);
-    let results = parseSearchResults(json);
+    const results = parseSearchResults(json);
     const data = { results, page: null };
     cache4.set(cacheKey2, data);
     return c.json({ data });
@@ -18774,9 +18756,10 @@ app8.get("/page/:name", async (c) => {
   ];
   try {
     const { html, url } = await fetchHTMLMulti(candidates, {
-      timeout: 9e3,
-      overallTimeout: 1e4,
+      timeout: 4e3,
+      overallTimeout: 4500,
       retries: 0,
+      circuit: true,
       headers: {
         Referer: "https://zh.moegirl.org.cn/",
         "Cache-Control": "no-cache"
@@ -18878,12 +18861,17 @@ async function wikipediaApi(params) {
   Object.entries({ format: "json", origin: "*", ...params }).forEach(([key2, value]) => {
     if (value != null) url.searchParams.set(key2, String(value));
   });
-  const text = await fetchHTML(url.toString(), {
-    timeout: 9e3,
-    retries: 0,
-    headers: { Accept: "application/json" }
+  return withUpstreamCircuit(url, async () => {
+    const text = await fetchHTML(url.toString(), {
+      timeout: 4e3,
+      quiet: true,
+      headers: { Accept: "application/json" }
+    });
+    const data = JSON.parse(text);
+    if (data?.error?.code === "maxlag" || data?.error?.code === "ratelimited")
+      throw Object.assign(new Error("Wikipedia unavailable"), { status: 503 });
+    return data;
   });
-  return JSON.parse(text);
 }
 app9.get("/search", async (c) => {
   const q = String(c.req.query("q") || "").trim();
@@ -19971,7 +19959,22 @@ var groups_default = app10;
 
 // server/src/services/music.js
 var NETEASE_BASE = "https://music.163.com";
-var NETEASE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+function readNetEase(url, timeout) {
+  return withUpstreamCircuit(url, async () => {
+    const res = await fetchWithTimeout(url, {
+      headers: {
+        "User-Agent": SCRAPE_UA,
+        Referer: `${NETEASE_BASE}/`,
+        Accept: "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
+      }
+    }, timeout);
+    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+    const json = await res.json();
+    if (json.code !== 200) throw Object.assign(new Error("\u7F51\u6613\u4E91\u6682\u4E0D\u53EF\u7528"), { status: 503 });
+    return json;
+  });
+}
 function normalizeSong(song) {
   const artists = Array.isArray(song.artists) ? song.artists.map((a) => a.name).join(" / ") : Array.isArray(song.ar) ? song.ar.map((a) => a.name).join(" / ") : song.artist || "\u672A\u77E5\u6B4C\u624B";
   const cover = song.album?.picUrl || song.al?.picUrl || song.picUrl || "";
@@ -19991,58 +19994,15 @@ async function searchNetEaseOnce(keyword, limit = 10) {
     limit: String(limit)
   });
   const url = `${NETEASE_BASE}/api/search/get/web?${params.toString()}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8e3);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        "User-Agent": NETEASE_UA,
-        Referer: `${NETEASE_BASE}/`,
-        Accept: "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
-      }
-    });
-    clearTimeout(timer);
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const text = await res.text();
-    let json;
-    try {
-      json = JSON.parse(text);
-    } catch {
-      throw new Error("\u54CD\u5E94\u4E0D\u662F\u6709\u6548 JSON");
-    }
-    if (json.code !== 200) {
-      throw new Error(`\u7F51\u6613\u4E91\u8FD4\u56DE code=${json.code}`);
-    }
-    const songs = json.result?.songs || [];
-    return songs.map(normalizeSong);
-  } catch (e) {
-    clearTimeout(timer);
-    throw e;
-  }
+  const json = await readNetEase(url, 3500);
+  return (json.result?.songs || []).map(normalizeSong);
 }
 async function enrichSongsWithCovers(songs) {
   if (!songs.length) return songs;
   const ids = songs.map((s) => s.id).join(",");
   const url = `${NETEASE_BASE}/api/song/detail?ids=[${ids}]`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8e3);
   try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        "User-Agent": NETEASE_UA,
-        Referer: `${NETEASE_BASE}/`,
-        Accept: "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
-      }
-    });
-    clearTimeout(timer);
-    if (!res.ok) return songs;
-    const json = await res.json();
+    const json = await readNetEase(url, 2e3);
     const details = json.songs || [];
     const coverMap = /* @__PURE__ */ new Map();
     for (const d of details) {
@@ -20054,7 +20014,6 @@ async function enrichSongsWithCovers(songs) {
       cover: coverMap.get(s.id) || s.cover
     }));
   } catch {
-    clearTimeout(timer);
     return songs;
   }
 }
@@ -20068,7 +20027,7 @@ async function searchNetEase(keyword, limit = 10) {
       return await enrichSongsWithCovers(results);
     }
   } catch (e) {
-    logError("\u7F51\u6613\u4E91\u641C\u7D22\u5931\u8D25", { keyword: q, error: String(e) });
+    if (e?.name !== "CircuitOpenError") logError("\u7F51\u6613\u4E91\u641C\u7D22\u5931\u8D25", { error: String(e) });
   }
   return [];
 }

@@ -389,6 +389,17 @@ describe('getClient', () => {
 
 describe('request retry safety', () => {
   afterEach(() => vi.unstubAllGlobals())
+  it('does not block account reads or writes when the public circuit is open', async () => {
+    vi.mocked(withUpstreamCircuit).mockRejectedValue(Object.assign(new Error('open'), { name: 'CircuitOpenError' }))
+    const fetcher = vi.fn().mockResolvedValue(okResponse({ ok: true }))
+    vi.stubGlobal('fetch', fetcher)
+    await expect(getAnimeDetail(42)).rejects.toMatchObject({ name: 'CircuitOpenError' })
+    const account = getClient('test-only')
+    await expect(account.get('/v0/users/-/collections/1')).resolves.toEqual({ ok: true })
+    await expect(account.post('/v0/users/-/collections/1', { type: 3 })).resolves.toEqual({ ok: true })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher.mock.calls.every(([url]) => url.startsWith('https://api.bgm.tv/'))).toBe(true)
+  })
   it.each([
     ['network', () => Promise.reject(new Error('network down'))],
     ['5xx', () => Promise.resolve(errResponse(502))],

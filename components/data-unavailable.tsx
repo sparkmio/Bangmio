@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useTransition } from 'react'
 
 /** An upstream failure is not an empty list. Refresh only performs page reads. */
-export function DataUnavailable({ label }: { label: string }) {
+export function DataUnavailable({ label, retry }: { label: string; retry?: () => void }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   return (
@@ -15,7 +15,7 @@ export function DataUnavailable({ label }: { label: string }) {
         className="button ghost"
         type="button"
         disabled={pending}
-        onClick={() => startTransition(() => router.refresh())}
+        onClick={retry || (() => startTransition(() => router.refresh()))}
       >
         {pending ? '重试中…' : '重试加载'}
       </button>

@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import nextWorker from './.open-next/worker.js'
 import { serveCachedAnime } from './server/src/utils/animePageCache.js'
+import { serveCachedAnimeData } from './server/src/utils/animeDataCache.js'
 
 export class RateLimitCounter extends DurableObject {
   async consume(windowMs, max) {
@@ -19,6 +20,10 @@ export class RateLimitCounter extends DurableObject {
 
 export default {
   fetch(request, env, ctx) {
-    return serveCachedAnime(request, ctx, () => nextWorker.fetch(request, env, ctx))
+    const load = () => nextWorker.fetch(request, env, ctx)
+    if (new URL(request.url).pathname.startsWith('/api/v1/anime/')) {
+      return serveCachedAnimeData(request, ctx, load)
+    }
+    return serveCachedAnime(request, ctx, load)
   }
 }

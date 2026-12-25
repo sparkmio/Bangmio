@@ -77,7 +77,7 @@ export function HomeClient({ initialHot }: { initialHot: Subject[] }) {
       try {
         const payload = await request<Episode[]>(
           `/anime/${subjectId}/episodes`,
-          {},
+          { credentials: 'omit' },
           { authenticate: false }
         )
         const data = Array.isArray(payload.data) ? payload.data : []
@@ -127,7 +127,9 @@ export function HomeClient({ initialHot }: { initialHot: Subject[] }) {
     setTrendingError('')
     try {
       const response = await fetch('/api/v1/anime/browse?sort=heat&type=2&limit=12', {
-        headers: { Accept: 'application/json' }
+        headers: { Accept: 'application/json' },
+        credentials: 'omit',
+        signal: AbortSignal.timeout(12000)
       })
       const payload = await response.json()
       if (!response.ok) throw new Error('加载失败')
@@ -139,9 +141,10 @@ export function HomeClient({ initialHot }: { initialHot: Subject[] }) {
     }
   }
 
+  const hasInitialHot = initialHot.length > 0
   useEffect(() => {
-    void fetchTrending()
-  }, [])
+    if (!hasInitialHot) void fetchTrending()
+  }, [hasInitialHot])
   const invalidateRequests = useCallback(() => {
     ++watchingRequest.current
     ++episodeRequest.current

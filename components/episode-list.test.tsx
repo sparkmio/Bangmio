@@ -36,16 +36,24 @@ const click = async (text: string) => {
 }
 describe('episode pagination', () => {
   it('loads chapter 101 and can return to the first page', async () => {
-    const fetcher = vi.fn().mockResolvedValue({
+    const firstPage = {
       ok: true,
-      json: async () => ({ data: [{ id: 101, sort: 101, name: '章节-101' }], total: 101 })
-    })
+      json: async () => ({ data: episodes, total: 101 })
+    }
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(firstPage)
+      .mockResolvedValueOnce(firstPage)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ data: [{ id: 101, sort: 101, name: '章节-101' }], total: 101 })
+      })
     vi.stubGlobal('fetch', fetcher)
-    await act(async () =>
-      root.render(<EpisodeList subjectId={9} initialEpisodes={episodes} initialTotal={101} />)
-    )
+    await act(async () => root.render(<EpisodeList subjectId={9} />))
+    expect(fetcher.mock.calls[0][0]).toContain('offset=0&limit=100')
+    expect(fetcher.mock.calls[0][1]).toMatchObject({ credentials: 'omit' })
     await click('下一页章节')
-    expect(fetcher.mock.calls[0][0]).toContain('offset=100&limit=100')
+    expect(fetcher.mock.calls[1][0]).toContain('offset=100&limit=100')
     expect(container.textContent).toContain('章节-101')
     expect(container.textContent).not.toContain('章节-99')
     await click('上一页章节')
@@ -54,14 +62,15 @@ describe('episode pagination', () => {
   it('shows initial upstream failure as retry, not empty data', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ data: [{ name: '恢复章节' }], total: 1 })
-      })
+      vi
+        .fn()
+        .mockRejectedValueOnce(new Error('upstream unavailable'))
+        .mockResolvedValue({
+          ok: true,
+          json: async () => ({ data: [{ name: '恢复章节' }], total: 1 })
+        })
     )
-    await act(async () =>
-      root.render(<EpisodeList subjectId={9} initialEpisodes={[]} initialTotal={0} initialFailed />)
-    )
+    await act(async () => root.render(<EpisodeList subjectId={9} />))
     expect(container.textContent).toContain('章节加载失败')
     expect(container.textContent).not.toContain('暂无章节')
     await click('重试章节')

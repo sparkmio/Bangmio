@@ -1,5 +1,6 @@
 import { parseHTML } from 'linkedom'
-import { fetchHTML } from '../utils/http.js'
+import { fetchHTML, fetchWithTimeout } from '../utils/http.js'
+import { withUpstreamCircuit } from '../utils/upstreamCircuit.js'
 
 const DEFAULT_BASE = 'https://zh.moegirl.org.cn'
 
@@ -16,35 +17,29 @@ function collapseSpace(s) {
  * 在 Worker 环境中更快、更稳定；失败时再回退到 HTML 提取。
  */
 async function fetchApiExtract(name, base) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 5000)
-  try {
-    const params = new URLSearchParams({
-      action: 'query',
-      prop: 'extracts',
-      exintro: '1',
-      explaintext: '1',
-      redirects: '1',
-      format: 'json',
-      titles: name
-    })
-    const response = await fetch(`${base}/api.php?${params.toString()}`, {
-      signal: controller.signal,
+  const params = new URLSearchParams({
+    action: 'query',
+    prop: 'extracts',
+    exintro: '1',
+    explaintext: '1',
+    redirects: '1',
+    format: 'json',
+    titles: name
+  })
+  const url = `${base}/api.php?${params}`
+  return withUpstreamCircuit(url, async () => {
+    const response = await fetchWithTimeout(url, {
       headers: {
         Accept: 'application/json',
         'User-Agent': 'Bangmio/1.0 (summary request)'
       }
-    })
-    if (!response.ok) return null
+    }, 3000)
+    if (!response.ok) throw Object.assign(new Error('Moegirl API unavailable'), { status: response.status })
     const data = await response.json()
     const page = Object.values(data?.query?.pages || {})[0]
     const extract = collapseSpace(page?.extract || '')
     return extract ? { title: page?.title || name, extract } : null
-  } catch {
-    return null
-  } finally {
-    clearTimeout(timer)
-  }
+  })
 }
 /**
  * 从萌娘百科页面抽取结构化摘要。
@@ -60,30 +55,20 @@ export async function getMoegirlSummary(name, base = DEFAULT_BASE) {
   const result = { title: name, extract: '', url: `${base}/${encoded}` }
 
   // 优先 API：不依赖 HTML 页面代理，避免上游 JS 检测导致所有条目超时。
-  const apiResult = await fetchApiExtract(name, base)
+  const apiResult = await fetchApiExtract(name, base).catch(() => null)
   if (apiResult) {
     result.title = apiResult.title
     result.extract = apiResult.extract
     return result
   }
 
-  // API 不可用时再回退 HTML（vector 皮肤优先，默认皮肤回退）。
-  const candidates = [`${base}/${encoded}?useskin=vector`, `${base}/${encoded}`]
-
-  let html = ''
-  for (const url of candidates) {
-    try {
-      html = await fetchHTML(url, {
-        headers: {
-          Referer: `${base}/`,
-          'Accept-Language': 'zh-CN,zh;q=0.9'
-        }
-      })
-      if (html && html.length >= 500) break
-    } catch {
-      // 尝试下一个候选
-    }
-  }
+  // API 不可用时只补一次 HTML 读取，避免故障时串行阻塞。
+  const url = `${result.url}?useskin=vector`
+  const html = await withUpstreamCircuit(url, () => fetchHTML(url, {
+    timeout: 3000,
+    quiet: true,
+    headers: { Referer: `${base}/` }
+  })).catch(() => '')
 
   if (!html || html.length < 500) return result
 
